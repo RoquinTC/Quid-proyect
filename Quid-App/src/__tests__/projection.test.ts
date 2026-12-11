@@ -150,4 +150,22 @@ describe("cuotas de deuda en la proyección (F-59)", () => {
     const events = installmentEvents([base], new Date(2026, 10, 1), new Date(2026, 10, 30));
     expect(events).toHaveLength(0);
   });
+
+  it("una cuota vencida se corre al calendario actual, no se pierde", () => {
+    const overdue = {
+      id: "i2",
+      description: "Crédito vencido",
+      debtName: "Crédito",
+      installmentAmount: 100_000,
+      interestAmount: null,
+      otherChargesAmount: null,
+      currentInstallment: 1,
+      totalInstallments: 2,
+      nextPaymentDate: new Date(2026, 8, 16),
+      isPaid: false,
+    };
+    const events = installmentEvents([overdue], new Date(2026, 11, 1), new Date(2026, 11, 31));
+    expect(events.length).toBeGreaterThan(0);
+    expect(events[0].date >= "2026-12-01").toBe(true);
+  });
 });

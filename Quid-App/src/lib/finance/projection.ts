@@ -182,12 +182,21 @@ export function installmentEvents(
     const remaining = Math.max(0, row.totalInstallments - row.currentInstallment + 1);
     if (remaining === 0) continue;
 
+    // Si la cuota está vencida, el calendario se corre en meses completos hasta
+    // caer dentro de la ventana: no se duplica ni se inventa una cuota extra.
+    const start = new Date(row.nextPaymentDate.getTime());
+    let guard = 0;
+    while (toDateKey(start) < fromKey && guard < 60) {
+      start.setMonth(start.getMonth() + 1);
+      guard += 1;
+    }
+    if (toDateKey(start) < fromKey) continue;
+
     for (let index = 0; index < remaining; index += 1) {
-      const due = new Date(row.nextPaymentDate.getTime());
+      const due = new Date(start.getTime());
       due.setMonth(due.getMonth() + index);
       const key = toDateKey(due);
       if (key > toKey) break;
-      if (key < fromKey) continue;
       events.push({
         date: key,
         amount,

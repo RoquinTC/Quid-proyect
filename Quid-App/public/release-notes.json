@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.76",
+  "currentVersion": "1.1.77",
   "releases": [
+    {
+      "version": "1.1.77",
+      "date": "2026-12-11",
+      "title": "Quid 1.1.77",
+      "changes": [
+        "Las cuotas vencidas tambien entran en la proyeccion",
+        "Se corren al mes actual sin duplicarse",
+        "El saldo proyectado es realista"
+      ]
+    },
     {
       "version": "1.1.76",
       "date": "2026-12-11",
