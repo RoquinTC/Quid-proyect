@@ -253,6 +253,8 @@ export const debtPaySchema = z.object({
   confirmedCapital: z.record(z.string(), z.number()).optional().default({}),
   confirmedInterest: z.record(z.string(), z.number()).optional().default({}),
   confirmedOtherCharges: z.record(z.string(), z.number()).optional().default({}),
+  // F-60 · total real pagado por cuota: es el valor que sale de la cuenta.
+  confirmedTotals: z.record(z.string(), z.number()).optional().default({}),
   payAccountId: z.string().nullable().optional(),
   paySubAccountId: z.string().nullable().optional(),
 });

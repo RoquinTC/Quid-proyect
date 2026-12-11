@@ -73,6 +73,8 @@ export async function POST(
     const confirmedCapital = body.confirmedCapital || {};
     const confirmedInterest = body.confirmedInterest || {};
     const confirmedOtherCharges = body.confirmedOtherCharges || {};
+    // F-60 · total real pagado por cuota (lo que salió de la cuenta).
+    const confirmedTotals = (body.confirmedTotals || {}) as Record<string, number>;
     const payAccountId = normalizeOptionalId(body.payAccountId);
     const paySubAccountId = normalizeOptionalId(body.paySubAccountId);
 
@@ -261,10 +263,17 @@ export async function POST(
       if (isLoanFixed) {
         // ── Préstamo con cuota fija: usar valores confirmados por el usuario ──
         // Capital = lo que va a saldo (confirmado por el usuario vs el extracto del banco)
+        const storedInterest = toNumber(installment.interestAmount ?? 0);
+        const storedOther = toNumber(installment.otherChargesAmount ?? 0);
+
         capital = confirmedCapital[installment.id] ?? 0;
-        interestAmount = confirmedInterest[installment.id] ?? 0;
+        // F-60 · Si el usuario no escribió el interés, se usa el que ya tenía la
+        // cuota (o el de la deuda). Antes se tomaba 0 y el movimiento quedaba
+        // solo con el capital: registraba $210.000 cuando se pagaron $286.166.
+        interestAmount = confirmedInterest[installment.id] ?? storedInterest;
         interestRate = interestRates[installment.id] ?? (debt.interestRate ?? 0);
-        otherChargesAmount = confirmedOtherCharges[installment.id] ?? (debt.otherCharges ?? 0);
+        otherChargesAmount =
+          confirmedOtherCharges[installment.id] ?? storedOther ?? (debt.otherCharges ?? 0);
 
         if (capital === 0 && interestAmount === 0) {
           // Fallback: calcular automáticamente si el usuario no confirmó
@@ -277,6 +286,17 @@ export async function POST(
           const fixedCuota = toNumber(debt.monthlyPayment ?? 0);
           capital = Math.max(fixedCuota - interestAmount - otherChargesAmount, 0);
         }
+
+        // F-60 · Si llega el total real pagado, manda: el capital se ajusta y la
+        // diferencia queda en otros cargos, para que el gasto registrado sea
+        // exactamente lo que salió de la cuenta.
+        const confirmedTotal = confirmedTotals[installment.id];
+        if (confirmedTotal !== undefined && confirmedTotal > 0) {
+          const safeCapital = Math.min(capital, confirmedTotal);
+          const rest = Math.max(confirmedTotal - safeCapital - interestAmount, 0);
+          capital = safeCapital;
+          otherChargesAmount = rest;
+        }
       } else {
         // ── Tarjeta de crédito o cuota variable: lógica original ──
         // Capital is limited by the actual remaining balance (which may have been reduced by abonos)
@@ -284,9 +304,9 @@ export async function POST(
         capital = getEffectiveInstallmentCapital(installment);
 
         // Calculate interest for multi-installment purchases
-        interestAmount = 0;
+        interestAmount = toNumber(installment.interestAmount ?? 0);
         interestRate = 0;
-        otherChargesAmount = 0;
+        otherChargesAmount = toNumber(installment.otherChargesAmount ?? 0);
 
         if (installment.totalInstallments > 1 && interestRates[installment.id] !== undefined) {
           // Interest = remainingBalance × (rate / 100)
@@ -294,6 +314,23 @@ export async function POST(
           // La tasa viene como efectiva anual: se convierte al período antes de
           // multiplicar. Antes se usaba 17,98 como 17,98% del mes.
           interestAmount = interestForPeriod(effectiveBalance, interestRate);
+        }
+
+        // F-60 · En un préstamo de cuota variable el usuario también escribe los
+        // valores del extracto (capital, interés, otros). Antes se descartaban y el
+        // gasto quedaba solo con el capital.
+        if (isLoan) {
+          capital = confirmedCapital[installment.id] ?? capital;
+          interestAmount = confirmedInterest[installment.id] ?? interestAmount;
+          otherChargesAmount = confirmedOtherCharges[installment.id] ?? otherChargesAmount;
+        }
+
+        const confirmedTotal = confirmedTotals[installment.id];
+        if (confirmedTotal !== undefined && confirmedTotal > 0) {
+          const safeCapital = Math.min(capital, confirmedTotal);
+          capital = safeCapital;
+          interestAmount = Math.min(interestAmount, Math.max(confirmedTotal - safeCapital, 0));
+          otherChargesAmount = Math.max(confirmedTotal - safeCapital - interestAmount, 0);
         }
       }
 

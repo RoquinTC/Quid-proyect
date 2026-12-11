@@ -174,6 +174,10 @@ export function installmentEvents(
   const fromKey = toDateKey(from);
   const toKey = toDateKey(to);
 
+  // F-60 · una sola línea por deuda y día: si una tarjeta tiene tres compras
+  // que vencen el mismo día, se muestra la suma, no tres renglones.
+  const grouped = new Map<string, ProjectionEvent & { count: number }>();
+
   for (const row of rows) {
     if (row.isPaid) continue;
     const amount = installmentTotal(row);
@@ -197,14 +201,23 @@ export function installmentEvents(
       due.setMonth(due.getMonth() + index);
       const key = toDateKey(due);
       if (key > toKey) break;
-      events.push({
-        date: key,
-        amount,
-        type: "expense",
-        description: `Cuota ${row.currentInstallment + index}/${row.totalInstallments} · ${row.debtName}`,
-      });
+      const groupKey = `${key}|${row.debtName}`;
+      const existing = grouped.get(groupKey);
+      if (existing) {
+        existing.amount = Math.round((existing.amount + amount) * 100) / 100;
+        existing.count += 1;
+        existing.description = `Cuotas de ${row.debtName} (${existing.count})`;
+      } else {
+        grouped.set(groupKey, {
+          date: key,
+          amount,
+          type: "expense",
+          description: `Cuota ${row.currentInstallment + index}/${row.totalInstallments} · ${row.debtName}`,
+          count: 1,
+        });
+      }
     }
   }
 
-  return events;
+  return [...grouped.values()].map(({ count: _count, ...event }) => event);
 }

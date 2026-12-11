@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.77",
+  "currentVersion": "1.1.78",
   "releases": [
+    {
+      "version": "1.1.78",
+      "date": "2026-12-11",
+      "title": "Quid 1.1.78",
+      "changes": [
+        "La cuota registra el total real pagado, no solo el capital",
+        "La fecha que se ve es la de la cuota, no la de la compra",
+        "La proyeccion suma las cuotas de cada deuda en una sola linea"
+      ]
+    },
     {
       "version": "1.1.77",
       "date": "2026-12-11",

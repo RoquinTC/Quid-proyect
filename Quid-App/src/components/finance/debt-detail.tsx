@@ -372,11 +372,21 @@ export function DebtDetail() {
           if (!isNaN(oth)) otherToSend[instId] = oth;
         }
 
-        if (isLoanFixed) {
-          payload.confirmedCapital = capitalToSend;
-          payload.confirmedInterest = interestToSend;
-          payload.confirmedOtherCharges = otherToSend;
+        // F-60 · Cualquier préstamo puede confirmar capital, interés y otros
+        // cargos (no solo el de cuota fija): antes el de cuota variable los
+        // perdía y el gasto quedaba solo con el capital.
+        payload.confirmedCapital = capitalToSend;
+        payload.confirmedInterest = interestToSend;
+        payload.confirmedOtherCharges = otherToSend;
+
+        // Total real que sale de la cuenta: es lo que se registra como gasto.
+        const totalsToSend: Record<string, number> = {};
+        for (const [instId, cap] of Object.entries(capitalToSend)) {
+          const total = cap + (interestToSend[instId] ?? 0) + (otherToSend[instId] ?? 0);
+          if (total > 0) totalsToSend[instId] = total;
         }
+        payload.confirmedTotals = totalsToSend;
+
         payload.payAccountId = payAccountId || null;
         payload.paySubAccountId = paySubAccountId === "__none__" || paySubAccountId === "none" ? null : (paySubAccountId || null);
       }

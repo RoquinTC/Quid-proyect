@@ -286,7 +286,8 @@ export function InstallmentPlan({
     }> = {};
 
     for (const inst of unpaidInstallments) {
-      const d = new Date(inst.purchaseDate);
+      // F-60 · agrupar por la fecha de la cuota, no por la fecha de compra.
+      const d = new Date(inst.nextPaymentDate ?? inst.purchaseDate);
       const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
       if (!groups[dateKey]) {
@@ -480,7 +481,7 @@ export function InstallmentPlan({
                 <div className="flex items-center gap-2 text-xs text-gray-500 ml-6 flex-wrap">
                   <span className="inline-flex items-center gap-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-md font-medium">
                     <Calendar className="size-2.5" />
-                    {formatDate(inst.purchaseDate)}
+                    {formatDate(inst.nextPaymentDate ?? inst.purchaseDate)}
                   </span>
                   <span>
                     Cuota {inst.currentInstallment}/{inst.totalInstallments}
@@ -906,8 +907,12 @@ export function InstallmentPlan({
                         const statusB = getInstallmentStatus(b);
                         const order = { due: 0, future: 1, paid: 2 };
                         if (order[statusA] !== order[statusB]) return order[statusA] - order[statusB];
-                        // Within same status, sort by purchase date descending
-                        return new Date(b.purchaseDate).getTime() - new Date(a.purchaseDate).getTime();
+                        // F-60 · dentro del mismo estado, ordenar por la fecha de
+                        // la cuota (no la de compra).
+                        return (
+                          new Date(b.nextPaymentDate ?? b.purchaseDate).getTime() -
+                          new Date(a.nextPaymentDate ?? a.purchaseDate).getTime()
+                        );
                       })
                       .map((inst) => renderInstallment(inst, getInstallmentStatus(inst), false))}
                   </motion.div>

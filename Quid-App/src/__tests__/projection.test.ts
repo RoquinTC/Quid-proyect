@@ -151,6 +151,26 @@ describe("cuotas de deuda en la proyección (F-59)", () => {
     expect(events).toHaveLength(0);
   });
 
+  it("agrupa las cuotas de la misma deuda y día en un solo monto (F-60)", () => {
+    const second = {
+      id: "i3",
+      description: "Compra 2",
+      debtName: "Crédito libre inversión",
+      installmentAmount: 50_000,
+      interestAmount: null,
+      otherChargesAmount: null,
+      currentInstallment: 2,
+      totalInstallments: 2,
+      nextPaymentDate: new Date(2026, 11, 16),
+      isPaid: false,
+    };
+    const events = installmentEvents([base, second], from, to);
+    const sameDay = events.filter((event) => event.date === "2026-12-16");
+    expect(sameDay).toHaveLength(1);
+    expect(sameDay[0].amount).toBeCloseTo(installmentTotal(base) + 50_000, 2);
+    expect(sameDay[0].description).toContain("Crédito libre inversión");
+  });
+
   it("una cuota vencida se corre al calendario actual, no se pierde", () => {
     const overdue = {
       id: "i2",
