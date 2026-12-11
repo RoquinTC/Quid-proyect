@@ -511,6 +511,17 @@ mensual necesario si vas atrasado. Se muestra en la tarjeta del plan con color.
 Sin dato real (`actualAmount = null`) no inventa estado. Lo "de verdad" sale de
 la meta vinculada (`goalId`); si no hay meta, se toma el monto del plan.
 
+**F-59 · cuotas de deuda en la proyección (hecho 2026-12-11)**: la proyección
+del saldo (`/api/finance/projection`) solo aplicaba pagos recurrentes, así que
+la cuota del crédito o de la tarjeta no bajaba el saldo y el resultado salía
+**inflado**. Ahora `lib/finance/projection.ts` expone `installmentTotal` y
+`installmentEvents`, la ruta suma las cuotas pendientes (`nextPaymentDate <= fin
+de ventana`, repitiendo cada mes hasta agotar `totalInstallments`) y, para
+tarjetas de crédito sin cuotas, el `monthlyPayment` en el día `paymentDate`.
+Las cuotas **vencidas** se corren en meses completos hasta caer en la ventana
+(sin duplicar ni inventar una extra). Producción tenía 18 cuotas pendientes, las
+18 dentro de la ventana de 60 días.
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
