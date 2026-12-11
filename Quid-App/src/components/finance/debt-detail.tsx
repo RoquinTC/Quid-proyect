@@ -284,18 +284,33 @@ export function DebtDetail() {
       // Cualquier préstamo (fijo o variable) permite escribir los valores del
       // extracto: interés, otros cargos y capital. Si la cuota ya los tiene
       // guardados se usan esos; si no, se estiman desde la tasa.
+      //
+      // F-61 · Hay dos formas de préstamo y no se rellenan igual:
+      //  · cuota fija  → el banco cobra siempre el mismo total, así que el
+      //    capital es "cuota − interés − otros".
+      //  · cuota variable → el capital va fijo y el interés se calcula sobre el
+      //    saldo del momento, así que el total cambia cada mes.
+      const isVariableLoan = isLoan && !isLoanFixed;
+
       for (const inst of instsToPay) {
         const balance = inst.remainingBalance ?? debt.currentBalance;
         const storedInterest = Number(inst.interestAmount ?? 0);
         const storedOther = Number(inst.otherChargesAmount ?? 0);
+        const fixedCapital = Number(inst.installmentAmount ?? 0) || fixedCuota;
         const cuota = fixedCuota || Number(inst.installmentAmount ?? 0) + storedInterest + storedOther;
         const estimatedInt = storedInterest > 0
           ? storedInterest
           : monthlyRate > 0 ? balance * (monthlyRate / 100) : 0;
         const other = storedOther > 0 ? storedOther : defaultOther;
-        const estimatedCap = Math.max(cuota - estimatedInt - other, 0);
 
-        newCapital[inst.id] = confirmedCapital[inst.id] ?? estimatedCap.toFixed(0);
+        if (isVariableLoan) {
+          // Capital fijo del plan + interés del mes sobre el saldo.
+          newCapital[inst.id] = confirmedCapital[inst.id] ?? fixedCapital.toFixed(0);
+        } else {
+          const estimatedCap = Math.max(cuota - estimatedInt - other, 0);
+          newCapital[inst.id] = confirmedCapital[inst.id] ?? estimatedCap.toFixed(0);
+        }
+
         newInterest[inst.id] = confirmedInterest[inst.id] ?? estimatedInt.toFixed(0);
         newOther[inst.id] = confirmedOtherCharges[inst.id] ?? other.toFixed(0);
         newRates[inst.id] = confirmedRate[inst.id] ?? monthlyRate.toFixed(4);
@@ -386,6 +401,15 @@ export function DebtDetail() {
           if (total > 0) totalsToSend[instId] = total;
         }
         payload.confirmedTotals = totalsToSend;
+
+        // F-61 · la tasa también viaja en préstamos: si el interés se deja vacío,
+        // el servidor lo calcula sobre el saldo (interés variable).
+        const loanRates: Record<string, number> = {};
+        for (const [instId, rateStr] of Object.entries(confirmedRate)) {
+          const rate = parseFloat(rateStr);
+          if (!isNaN(rate) && rate > 0) loanRates[instId] = rate;
+        }
+        payload.interestRates = { ...ratesToSend, ...loanRates };
 
         payload.payAccountId = payAccountId || null;
         payload.paySubAccountId = paySubAccountId === "__none__" || paySubAccountId === "none" ? null : (paySubAccountId || null);

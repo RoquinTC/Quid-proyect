@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.78",
+  "currentVersion": "1.1.79",
   "releases": [
+    {
+      "version": "1.1.79",
+      "date": "2026-12-11",
+      "title": "Quid 1.1.79",
+      "changes": [
+        "En prestamos de capital fijo el interes se calcula sobre el saldo",
+        "Si el interes varia, el total de la cuota cambia con el",
+        "El formulario propone capital e interes por separado"
+      ]
+    },
     {
       "version": "1.1.78",
       "date": "2026-12-11",
