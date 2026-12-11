@@ -533,6 +533,15 @@ exactamente lo que salió de la cuenta. Además, la lista de cuotas mostraba la
 La proyección **agrupa por deuda y día**: si una tarjeta tiene tres compras que
 vencen el mismo día, se ve una sola línea con la suma.
 
+**F-61 · capital fijo + interés sobre el saldo (hecho 2026-12-11)**: el crédito
+del dueño es de **capital fijo** (`monthlyPayment` = cuota de capital) con
+**interés variable**, porque se calcula sobre el saldo del momento. El
+formulario rellenaba "cuota − interés" como capital (modelo de cuota fija total)
+y por eso el capital salía recalculado. Ahora, cuando `paymentType = "variable"`,
+el formulario propone **capital fijo del plan + interés del mes sobre el saldo**
+y envía la tasa, para que el servidor calcule el interés si se deja vacío. El
+gasto registrado es la suma real (capital + interés + otros).
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
