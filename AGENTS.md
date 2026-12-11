@@ -522,6 +522,17 @@ Las cuotas **vencidas** se corren en meses completos hasta caer en la ventana
 (sin duplicar ni inventar una extra). Producción tenía 18 cuotas pendientes, las
 18 dentro de la ventana de 60 días.
 
+**F-60 · la cuota registra el total real (hecho 2026-12-11)**: en un préstamo de
+**cuota variable** el cliente enviaba capital, interés y otros cargos, pero
+`if (isLoanFixed)` los descartaba: el gasto quedaba solo con el capital
+($210.986 en vez de $286.166). Ahora las tres cifras se envían para cualquier
+préstamo, la ruta usa los valores guardados de la cuota como respaldo (no 0) y
+acepta `confirmedTotals` (total real pagado) para que el movimiento sea
+exactamente lo que salió de la cuenta. Además, la lista de cuotas mostraba la
+**fecha de compra**; ahora muestra la fecha de la cuota (`nextPaymentDate`).
+La proyección **agrupa por deuda y día**: si una tarjeta tiene tres compras que
+vencen el mismo día, se ve una sola línea con la suma.
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
