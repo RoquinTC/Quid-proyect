@@ -133,3 +133,69 @@ export function buildProjection(
     totalOut: Math.round(totalOut * 100) / 100,
   };
 }
+
+/**
+ * F-59 · Cuotas de deuda como eventos de la proyección.
+ *
+ * La proyección solo miraba pagos recurrentes, así que la cuota del crédito o
+ * de la tarjeta no bajaba el saldo y el resultado salía inflado. Esta función
+ * convierte las cuotas pendientes en eventos, incluyendo las que se repiten
+ * cada mes dentro de la ventana.
+ */
+export type InstallmentLike = {
+  id: string;
+  description: string;
+  debtName: string;
+  installmentAmount: number;
+  interestAmount?: number | null;
+  otherChargesAmount?: number | null;
+  currentInstallment: number;
+  totalInstallments: number;
+  /** Día de la próxima cuota. */
+  nextPaymentDate: Date;
+  isPaid: boolean;
+};
+
+/** Cuota total = capital + interés + otros cargos. */
+export function installmentTotal(row: InstallmentLike): number {
+  const total =
+    Math.max(0, row.installmentAmount) +
+    Math.max(0, row.interestAmount ?? 0) +
+    Math.max(0, row.otherChargesAmount ?? 0);
+  return Math.round(total * 100) / 100;
+}
+
+export function installmentEvents(
+  rows: InstallmentLike[],
+  from: Date,
+  to: Date
+): ProjectionEvent[] {
+  const events: ProjectionEvent[] = [];
+  const fromKey = toDateKey(from);
+  const toKey = toDateKey(to);
+
+  for (const row of rows) {
+    if (row.isPaid) continue;
+    const amount = installmentTotal(row);
+    if (amount <= 0) continue;
+
+    const remaining = Math.max(0, row.totalInstallments - row.currentInstallment + 1);
+    if (remaining === 0) continue;
+
+    for (let index = 0; index < remaining; index += 1) {
+      const due = new Date(row.nextPaymentDate.getTime());
+      due.setMonth(due.getMonth() + index);
+      const key = toDateKey(due);
+      if (key > toKey) break;
+      if (key < fromKey) continue;
+      events.push({
+        date: key,
+        amount,
+        type: "expense",
+        description: `Cuota ${row.currentInstallment + index}/${row.totalInstallments} · ${row.debtName}`,
+      });
+    }
+  }
+
+  return events;
+}

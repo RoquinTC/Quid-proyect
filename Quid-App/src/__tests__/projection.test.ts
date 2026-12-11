@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildProjection, toDateKey, fromDateKey } from "@/lib/finance/projection";
+import { buildProjection, toDateKey, fromDateKey, installmentEvents, installmentTotal } from "@/lib/finance/projection";
 
 describe("fechas sin corrimiento", () => {
   it("toDateKey no corre el día por zona horaria", () => {
@@ -103,5 +103,51 @@ describe("buildProjection", () => {
   it("no lanza con cero días ni cifras raras", () => {
     expect(() => buildProjection(0, [], today, 0)).not.toThrow();
     expect(buildProjection(0, [], today, 0).days.length).toBe(1);
+  });
+});
+describe("cuotas de deuda en la proyección (F-59)", () => {
+  const from = new Date(2026, 11, 1);
+  const to = new Date(2026, 11, 31);
+
+  const base = {
+    id: "i1",
+    description: "Crédito",
+    debtName: "Crédito libre inversión",
+    installmentAmount: 170_368.94,
+    interestAmount: null,
+    otherChargesAmount: 29_765,
+    currentInstallment: 1,
+    totalInstallments: 3,
+    nextPaymentDate: new Date(2026, 11, 16),
+    isPaid: false,
+  };
+
+  it("la cuota total suma capital, interés y otros cargos", () => {
+    expect(installmentTotal(base)).toBeCloseTo(200_133.94, 2);
+  });
+
+  it("una cuota del mes entra como gasto en su fecha", () => {
+    const events = installmentEvents([{ ...base, totalInstallments: 1 }], from, to);
+    expect(events).toHaveLength(1);
+    expect(events[0].date).toBe("2026-12-16");
+    expect(events[0].type).toBe("expense");
+    expect(events[0].description).toContain("1/1");
+  });
+
+  it("repite la cuota cada mes dentro de la ventana", () => {
+    const wide = new Date(2027, 2, 31);
+    const events = installmentEvents([base], from, wide);
+    expect(events).toHaveLength(3);
+    expect(events[1].date).toBe("2027-01-16");
+    expect(events[2].date).toBe("2027-02-16");
+  });
+
+  it("no incluye cuotas pagadas", () => {
+    expect(installmentEvents([{ ...base, isPaid: true }], from, to)).toHaveLength(0);
+  });
+
+  it("ignora cuotas fuera de la ventana", () => {
+    const events = installmentEvents([base], new Date(2026, 10, 1), new Date(2026, 10, 30));
+    expect(events).toHaveLength(0);
   });
 });

@@ -3,7 +3,12 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { toNumber } from "@/lib/decimal-serializer";
-import { buildProjection, toDateKey, type ProjectionEvent } from "@/lib/finance/projection";
+import {
+  buildProjection,
+  installmentEvents,
+  toDateKey,
+  type ProjectionEvent,
+} from "@/lib/finance/projection";
 
 /**
  * F-41 · Proyección del saldo día a día.
@@ -70,6 +75,78 @@ export async function GET(req: NextRequest) {
       description: payment.description,
     }));
 
+    // F-59 · Cuotas de deuda: sin esto el saldo proyectado salía inflado,
+    // porque la cuota del crédito o de la tarjeta no se descontaba.
+    const installments = await db.installment.findMany({
+      where: {
+        debt: { userId: session.user.id },
+        isPaid: false,
+        nextPaymentDate: { lte: to },
+      },
+      select: {
+        id: true,
+        description: true,
+        installmentAmount: true,
+        interestAmount: true,
+        otherChargesAmount: true,
+        currentInstallment: true,
+        totalInstallments: true,
+        nextPaymentDate: true,
+        isPaid: true,
+        debt: { select: { name: true } },
+      },
+    });
+
+    const debtEvents = installmentEvents(
+      installments.map((row) => ({
+        id: row.id,
+        description: row.description,
+        debtName: row.debt.name,
+        installmentAmount: toNumber(row.installmentAmount),
+        interestAmount: row.interestAmount ? toNumber(row.interestAmount) : null,
+        otherChargesAmount: row.otherChargesAmount ? toNumber(row.otherChargesAmount) : null,
+        currentInstallment: row.currentInstallment,
+        totalInstallments: row.totalInstallments,
+        nextPaymentDate: row.nextPaymentDate,
+        isPaid: row.isPaid,
+      })),
+      from,
+      to
+    );
+
+    // Tarjetas de crédito sin cuotas: se usa el pago mensual declarado, si hay.
+    const cardDebts = await db.debt.findMany({
+      where: {
+        userId: session.user.id,
+        type: "credit_card",
+        paymentDate: { not: null },
+        monthlyPayment: { not: null },
+      },
+      select: { id: true, name: true, paymentDate: true, monthlyPayment: true, currentBalance: true },
+    });
+
+    const debtsWithInstallments = new Set(installments.map((row) => row.debt.name));
+    const cardEvents: ProjectionEvent[] = [];
+    for (const card of cardDebts) {
+      const amount = toNumber(card.monthlyPayment ?? 0);
+      if (amount <= 0) continue;
+      if (debtsWithInstallments.has(card.name)) continue;
+      const cursor = new Date(from.getTime());
+      while (cursor <= to) {
+        if (cursor.getDate() === card.paymentDate) {
+          cardEvents.push({
+            date: toDateKey(cursor),
+            amount,
+            type: "expense",
+            description: `Pago tarjeta · ${card.name}`,
+          });
+        }
+        cursor.setDate(cursor.getDate() + 1);
+      }
+    }
+
+    events.push(...debtEvents, ...cardEvents);
+
     const projection = buildProjection(startBalance, events, from, days);
 
     return NextResponse.json({
@@ -84,6 +161,8 @@ export async function GET(req: NextRequest) {
         (account) => account.type !== "credit_card" && !account.excludeFromAvailable
       ).length,
       paymentsInWindow: payments.length,
+      installmentsInWindow: debtEvents.length,
+      cardPaymentsInWindow: cardEvents.length,
     });
   } catch (error) {
     console.error("Projection error:", error);
