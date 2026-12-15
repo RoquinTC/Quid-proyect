@@ -434,7 +434,7 @@ export function InstallmentPlan({
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.2 }}
       >
-        <Card className={`border-0 shadow-sm rounded-xl mb-2 ${
+        <Card className={`border-0 shadow-sm rounded-xl mb-1.5 ${
           status === "due" && !isSelected
             ? "bg-gray-50 dark:bg-gray-800/30 opacity-60"
             :
@@ -444,7 +444,7 @@ export function InstallmentPlan({
             ? "bg-gray-50 dark:bg-gray-800/50"
             : ""
         }`}>
-          <CardContent className="p-3">
+          <CardContent className="p-2.5">
             <div className="flex items-start justify-between gap-2">
               {/* Checkbox for selection */}
               {showCheckbox && (
@@ -464,7 +464,7 @@ export function InstallmentPlan({
                 </button>
               )}
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
+                <div className="flex items-center gap-2 mb-0.5">
                   {status === "paid" ? (
                     <CheckCircle2 className="size-4 text-emerald-500 flex-shrink-0" />
                   ) : status === "due" ? (
@@ -480,23 +480,11 @@ export function InstallmentPlan({
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-gray-500 ml-6 flex-wrap">
-                  {/* F-62 · las dos fechas: la de compra identifica la cuota; la de
-                      pago dice cuándo toca (o cuándo vencía, si ya se pagó). */}
+                  {/* F-62 · la fecha de compra identifica la cuota. La fecha de
+                      pago vive en la esquina derecha (una sola vez). */}
                   <span className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-md font-medium">
                     <Calendar className="size-2.5" />
                     Compra {formatDate(inst.purchaseDate)}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-medium ${
-                      status === "paid"
-                        ? "bg-gray-100 dark:bg-gray-800 text-gray-500"
-                        : status === "due"
-                          ? "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400"
-                          : "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400"
-                    }`}
-                  >
-                    <Calendar className="size-2.5" />
-                    {status === "paid" ? "Venció" : "Paga"} {formatDate(inst.nextPaymentDate)}
                   </span>
                   <span>
                     Cuota {inst.currentInstallment}/{inst.totalInstallments}
@@ -533,7 +521,7 @@ export function InstallmentPlan({
 
                 {/* Account info */}
                 {showAccount && accountName && (
-                  <div className="flex items-center gap-1 ml-6 mt-1">
+                  <div className="flex items-center gap-1 ml-6 mt-0.5">
                     <Wallet className="size-3 text-gray-400" />
                     <span className="text-xs text-gray-400">
                       Paga desde: {accountName}
@@ -543,8 +531,8 @@ export function InstallmentPlan({
                 )}
 
                 {/* Progress bar */}
-                <div className="mt-2 ml-6">
-                  <div className="h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                <div className="mt-1 ml-6">
+                  <div className="h-0.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
                         status === "paid"
@@ -565,16 +553,25 @@ export function InstallmentPlan({
                     Vencida
                   </Badge>
                 )}
-                {status === "future" && (
-                  <span className="text-xs text-gray-400">
-                    {formatDate(inst.nextPaymentDate)}
-                  </span>
-                )}
                 {status === "paid" && (
                   <Badge variant="secondary" className="text-xs bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                     Pagada
                   </Badge>
                 )}
+                {/* F-63 · una sola fecha de pago, arriba a la derecha, para todos
+                    los estados (antes solo salía en las futuras y quedaba
+                    duplicada con la fila de abajo). */}
+                <span
+                  className={`text-xs whitespace-nowrap ${
+                    status === "paid"
+                      ? "text-gray-400"
+                      : status === "due"
+                        ? "text-red-600 dark:text-red-400 font-medium"
+                        : "text-gray-400"
+                  }`}
+                >
+                  {status === "paid" ? "Venció" : "Paga"} {formatDate(inst.nextPaymentDate)}
+                </span>
                 {/* Edit/Delete buttons — only for non-paid installments */}
                 {status !== "paid" && (onEdit || onDelete) && (
                   <div className="flex items-center gap-0.5">
@@ -635,7 +632,7 @@ export function InstallmentPlan({
                     ? "bg-red-50 dark:bg-red-900/10 ring-1 ring-red-200 dark:ring-red-800"
                     : ""
                 }`}>
-                  <CardContent className="p-3">
+                  <CardContent className="p-2.5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         {isExpanded ? (
@@ -1151,7 +1148,7 @@ export function InstallmentPlan({
             className="w-full"
           >
             <Card className="border-0 shadow-sm rounded-xl bg-gray-50 dark:bg-gray-800/30">
-              <CardContent className="p-3">
+              <CardContent className="p-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     {expandedPaid ? (

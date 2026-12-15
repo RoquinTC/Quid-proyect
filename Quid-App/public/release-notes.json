@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.80",
+  "currentVersion": "1.1.81",
   "releases": [
+    {
+      "version": "1.1.81",
+      "date": "2026-12-15",
+      "title": "Quid 1.1.81",
+      "changes": [
+        "Tarjetas de cuotas mas compactas",
+        "La fecha de pago queda solo arriba a la derecha",
+        "La fecha de compra sigue en la fila de datos"
+      ]
+    },
     {
       "version": "1.1.80",
       "date": "2026-12-15",
