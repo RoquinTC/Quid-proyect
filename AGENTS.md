@@ -549,6 +549,13 @@ cada cuota. Ahora la tarjeta muestra **las dos**: `Compra dd/mm` (azul) y
 fecha vuelve a ser por **fecha de compra** (el encabezado dice "N compras") y el
 orden dentro del estado también.
 
+**F-63 · tarjetas de cuotas compactas y una sola fecha de pago (2026-12-14)**:
+la fecha de pago quedó **una sola vez**, arriba a la derecha (`Paga` / `Venció`
++ fecha) para todos los estados — antes salía en la esquina solo en las futuras
+y F-62 la duplicó en la fila de datos. La fila de datos conserva `Compra
+dd/mm` y los montos. Se redujo el alto: `p-2.5`, `mb-1.5` entre tarjetas,
+márgenes `mt-1`/`mt-0.5` y barra de progreso de `h-0.5`.
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
