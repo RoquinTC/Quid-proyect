@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.79",
+  "currentVersion": "1.1.80",
   "releases": [
+    {
+      "version": "1.1.80",
+      "date": "2026-12-15",
+      "title": "Quid 1.1.80",
+      "changes": [
+        "Cada cuota vuelve a mostrar la fecha de compra",
+        "Ademas muestra la fecha de pago o vencimiento con su etiqueta",
+        "Las compras se agrupan otra vez por fecha de compra"
+      ]
+    },
     {
       "version": "1.1.79",
       "date": "2026-12-11",

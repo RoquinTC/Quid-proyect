@@ -286,8 +286,9 @@ export function InstallmentPlan({
     }> = {};
 
     for (const inst of unpaidInstallments) {
-      // F-60 · agrupar por la fecha de la cuota, no por la fecha de compra.
-      const d = new Date(inst.nextPaymentDate ?? inst.purchaseDate);
+      // F-62 · volver a agrupar por fecha de compra: el encabezado dice
+      // "N compras" y así se identifica de qué compra es cada cuota.
+      const d = new Date(inst.purchaseDate);
       const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
       if (!groups[dateKey]) {
@@ -479,9 +480,23 @@ export function InstallmentPlan({
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-gray-500 ml-6 flex-wrap">
-                  <span className="inline-flex items-center gap-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-md font-medium">
+                  {/* F-62 · las dos fechas: la de compra identifica la cuota; la de
+                      pago dice cuándo toca (o cuándo vencía, si ya se pagó). */}
+                  <span className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-md font-medium">
                     <Calendar className="size-2.5" />
-                    {formatDate(inst.nextPaymentDate ?? inst.purchaseDate)}
+                    Compra {formatDate(inst.purchaseDate)}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-medium ${
+                      status === "paid"
+                        ? "bg-gray-100 dark:bg-gray-800 text-gray-500"
+                        : status === "due"
+                          ? "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400"
+                          : "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    <Calendar className="size-2.5" />
+                    {status === "paid" ? "Venció" : "Paga"} {formatDate(inst.nextPaymentDate)}
                   </span>
                   <span>
                     Cuota {inst.currentInstallment}/{inst.totalInstallments}
@@ -907,12 +922,9 @@ export function InstallmentPlan({
                         const statusB = getInstallmentStatus(b);
                         const order = { due: 0, future: 1, paid: 2 };
                         if (order[statusA] !== order[statusB]) return order[statusA] - order[statusB];
-                        // F-60 · dentro del mismo estado, ordenar por la fecha de
-                        // la cuota (no la de compra).
-                        return (
-                          new Date(b.nextPaymentDate ?? b.purchaseDate).getTime() -
-                          new Date(a.nextPaymentDate ?? a.purchaseDate).getTime()
-                        );
+                        // F-62 · dentro del mismo estado, ordenar por la fecha de
+                        // compra (es la que identifica cada cuota).
+                        return new Date(b.purchaseDate).getTime() - new Date(a.purchaseDate).getTime();
                       })
                       .map((inst) => renderInstallment(inst, getInstallmentStatus(inst), false))}
                   </motion.div>
