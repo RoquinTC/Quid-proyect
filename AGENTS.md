@@ -542,6 +542,13 @@ el formulario propone **capital fijo del plan + interés del mes sobre el saldo*
 y envía la tasa, para que el servidor calcule el interés si se deja vacío. El
 gasto registrado es la suma real (capital + interés + otros).
 
+**F-62 · dos fechas en cada cuota (hecho 2026-12-14)**: el cambio de F-60
+(mostrar `nextPaymentDate`) dejó al dueño sin poder identificar qué compra era
+cada cuota. Ahora la tarjeta muestra **las dos**: `Compra dd/mm` (azul) y
+`Paga dd/mm` / `Venció dd/mm` (rojo/ámbar/gris según estado). La agrupación por
+fecha vuelve a ser por **fecha de compra** (el encabezado dice "N compras") y el
+orden dentro del estado también.
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
