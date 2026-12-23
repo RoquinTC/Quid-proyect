@@ -6,6 +6,7 @@ import { toNumber } from "@/lib/decimal-serializer";
 import { adjustBudgetSpent, applyCreditInstallmentBudgetImpact } from "@/lib/budget-impact";
 import { applyBalanceDelta } from "@/lib/finance-ledger";
 import { syncDebtState } from "@/lib/debts/sync-debt-state";
+import { getPurchaseRemainingCapital } from "@/lib/installment-payment";
 
 /**
  * Reverse the last payment made for a debt's installments.
@@ -182,6 +183,13 @@ export async function POST(
         const budgetKey = subCatKey ? `${catKey}::${subCatKey}` : catKey;
         categoryReversals[budgetKey] = (categoryReversals[budgetKey] || 0) + paidAmount;
 
+        // F-64 · Al reversar, la cuota debe recuperar el capital pendiente de
+        // TODA la compra (esta cuota + las siguientes), no solo el de esta cuota.
+        // Antes quedaba en `capitalPaid` y, al volver a pagar, `balanceAfter`
+        // daba 0: no se creaba la siguiente cuota y el resto de la compra
+        // desaparecía del resumen de cuotas a pagar.
+        let restoredRemaining = capitalPaid;
+
         if (installment.currentInstallment < installment.totalInstallments) {
           const nextInstallment = await tx.installment.findFirst({
             where: {
@@ -192,6 +200,9 @@ export async function POST(
             },
           });
           if (nextInstallment) {
+            restoredRemaining =
+              capitalPaid + Math.max(0, toNumber(nextInstallment.remainingBalance ?? 0));
+
             await applyCreditInstallmentBudgetImpact({
               userId: session.user.id,
               debtType: debt.type,
@@ -204,6 +215,13 @@ export async function POST(
             });
 
             await tx.installment.delete({ where: { id: nextInstallment.id } });
+          } else {
+            // La cuota siguiente ya no existe (dato heredado): se reconstruye
+            // desde el plan de la compra.
+            restoredRemaining = Math.max(
+              capitalPaid,
+              getPurchaseRemainingCapital({ ...installment, remainingBalance: 0 })
+            );
           }
         }
 
@@ -218,7 +236,7 @@ export async function POST(
             // FALTABA: el pago deja `remainingBalance` en 0, y el tablero mide
             // el pendiente con ese campo. Sin restaurarlo, la cuota volvía como
             // "pagada" (pendiente $0) y no se podía cobrar otra vez.
-            remainingBalance: capitalPaid,
+            remainingBalance: restoredRemaining,
           },
         });
       }

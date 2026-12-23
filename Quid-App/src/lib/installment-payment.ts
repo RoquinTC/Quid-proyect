@@ -39,3 +39,23 @@ export function getEffectiveInstallmentCapital(values: InstallmentPaymentValues)
 export function getNextInstallmentCapital(values: InstallmentPaymentValues, remainingCapital: number) {
   return Math.min(getStandardInstallmentCapital(values), Math.max(0, remainingCapital));
 }
+
+/**
+ * F-64 · Capital pendiente de una compra con cuotas (esta cuota + las que faltan).
+ *
+ * `remainingBalance` es la fuente de verdad mientras exista. Si la fila lo perdió
+ * (quedó en 0 tras reversar un pago, ver `reverse-pay`), se reconstruye desde el
+ * plan: total de la compra − capital de las cuotas anteriores. Sin esto, la
+ * siguiente cuota no se crea al pagar y el resto de la compra desaparece del
+ * resumen de cuotas a pagar.
+ */
+export function getPurchaseRemainingCapital(
+  values: InstallmentPaymentValues & { currentInstallment?: number }
+) {
+  const stored = getRemainingCapital(values);
+  if (stored > 0) return stored;
+  const current = values.currentInstallment ?? 1;
+  if (current >= values.totalInstallments) return 0;
+  const paidBefore = Math.max(0, current - 1);
+  return Math.max(0, amount(values.totalAmount) - paidBefore * getScheduledCapital(values));
+}

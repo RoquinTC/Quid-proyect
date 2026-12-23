@@ -11,7 +11,12 @@ import { validateBody, debtPaySchema } from "@/lib/validations";
 import { adjustBudgetSpent, applyCreditInstallmentBudgetImpact } from "@/lib/budget-impact";
 import { verifyEntityMutationAccess } from "@/lib/auth-guards";
 import { applyBalanceDelta } from "@/lib/finance-ledger";
-import { getEffectiveInstallmentCapital, getNextInstallmentCapital, getRemainingCapital } from "@/lib/installment-payment";
+import {
+  getEffectiveInstallmentCapital,
+  getNextInstallmentCapital,
+  getPurchaseRemainingCapital,
+  getRemainingCapital,
+} from "@/lib/installment-payment";
 
 function normalizeOptionalId(value: string | null | undefined) {
   return value && value !== "none" && value !== "__none__" ? value : null;
@@ -106,7 +111,8 @@ export async function POST(
     // ── Determine which installments are due for payment ──
     type InstallmentToPay = typeof debt.installments[number];
     const activeInstallments = debt.installments.filter(
-      (inst) => !inst.isPaid && getRemainingCapital(inst) > 0
+      // F-64 · si una fila perdió su pendiente pero aún tiene cuotas por delante, sigue viva.
+      (inst) => !inst.isPaid && getPurchaseRemainingCapital(inst) > 0
     );
     let dueInstallments: InstallmentToPay[];
 
@@ -258,7 +264,8 @@ export async function POST(
       let interestRate: number;
       let otherChargesAmount: number;
 
-      const balanceBeforePayment = getRemainingCapital(installment);
+      // F-64 · pendiente real de la compra (se reconstruye desde el plan si la fila lo perdió).
+      const balanceBeforePayment = getPurchaseRemainingCapital(installment);
 
       if (isLoanFixed) {
         // ── Préstamo con cuota fija: usar valores confirmados por el usuario ──

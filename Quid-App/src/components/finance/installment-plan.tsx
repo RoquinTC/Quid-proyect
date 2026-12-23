@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import type { Installment } from "@/lib/types";
-import { getEffectiveInstallmentCapital, getRemainingCapital } from "@/lib/installment-payment";
+import { getEffectiveInstallmentCapital, getPurchaseRemainingCapital, getRemainingCapital } from "@/lib/installment-payment";
 
 interface BillingCycle {
   cycleKey: string; // e.g. "2026-04"
@@ -168,7 +168,7 @@ export function InstallmentPlan({
   };
 
   // Separate paid/unpaid
-  const unpaidInstallments = installments.filter((inst) => !inst.isPaid && getRemainingCapital(inst) > 0);
+  const unpaidInstallments = installments.filter((inst) => !inst.isPaid && getPurchaseRemainingCapital(inst) > 0);
   const paidInstallments = installments.filter((inst) => inst.isPaid);
 
   // ── Determine if credit card with cycles ──

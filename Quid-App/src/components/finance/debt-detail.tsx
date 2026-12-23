@@ -50,7 +50,7 @@ import {
 import { motion } from "framer-motion";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import type { Debt, Installment, Account, Abono, AbonoDetail } from "@/lib/types";
-import { getEffectiveInstallmentCapital, getRemainingCapital } from "@/lib/installment-payment";
+import { getEffectiveInstallmentCapital, getPurchaseRemainingCapital, getRemainingCapital } from "@/lib/installment-payment";
 
 /**
  * Determine which billing cycle an installment belongs to based on nextPaymentDate.
@@ -77,7 +77,7 @@ function getCycleFromPaymentDate(
  * an installment is due when its billing cycle's cutoff date has passed.
  */
 function getDueInstallments(debt: Debt, today: Date): Installment[] {
-  const unpaid = debt.installments.filter((inst) => !inst.isPaid && getRemainingCapital(inst) > 0);
+  const unpaid = debt.installments.filter((inst) => !inst.isPaid && getPurchaseRemainingCapital(inst) > 0);
 
   if (debt.cutoffDate && debt.paymentDate) {
     // Credit card with billing cycle: use cycle logic
@@ -645,7 +645,7 @@ export function DebtDetail() {
 
   const unpaidCreditInstallments = isCreditCard
     ? debt.installments
-        .filter((inst) => !inst.isPaid && getRemainingCapital(inst) > 0)
+        .filter((inst) => !inst.isPaid && getPurchaseRemainingCapital(inst) > 0)
         .sort((a, b) => new Date(a.nextPaymentDate).getTime() - new Date(b.nextPaymentDate).getTime())
     : [];
 
@@ -1549,7 +1549,7 @@ export function DebtDetail() {
               </div>
             ) : (
               debt.installments
-                .filter((inst) => !inst.isPaid && getRemainingCapital(inst) > 0)
+                .filter((inst) => !inst.isPaid && getPurchaseRemainingCapital(inst) > 0)
                 .map((inst) => {
                   const selection = abonoSelections[inst.id] || { selected: false, amount: "" };
                   const balance = getRemainingCapital(inst);

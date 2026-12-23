@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.81",
+  "currentVersion": "1.1.82",
   "releases": [
+    {
+      "version": "1.1.82",
+      "date": "2026-12-23",
+      "title": "Quid 1.1.82",
+      "changes": [
+        "Al reversar un pago, la compra recupera todas sus cuotas pendientes",
+        "Pagar una cuota ya no pierde las siguientes de una compra en cuotas",
+        "Se recupero la segunda cuota pendiente de una compra en RappiCard"
+      ]
+    },
     {
       "version": "1.1.81",
       "date": "2026-12-15",

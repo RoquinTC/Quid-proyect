@@ -70,7 +70,7 @@ import {
 import { toast } from "sonner";
 import { useSession } from "next-auth/react";
 import type { Account, SubAccount, Transaction, CategoryData, UserSettings, Debt, RecurringPayment } from "@/lib/types";
-import { getEffectiveInstallmentCapital, getRemainingCapital } from "@/lib/installment-payment";
+import { getEffectiveInstallmentCapital, getPurchaseRemainingCapital, getRemainingCapital } from "@/lib/installment-payment";
 
 // Color config per transaction type
 const typeConfig = {
@@ -607,7 +607,7 @@ export function AccountDetail() {
 
     debts.forEach((debt) => {
       const groupedInstallments = (debt.installments || [])
-        .filter((inst) => !inst.isPaid && getRemainingCapital(inst) > 0)
+        .filter((inst) => !inst.isPaid && getPurchaseRemainingCapital(inst) > 0)
         .reduce(
           (groups, inst) => {
             const placeId = inst.subAccountId || inst.accountId || debt.subAccountId || debt.accountId;
