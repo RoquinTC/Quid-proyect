@@ -556,6 +556,22 @@ y F-62 la duplicó en la fila de datos. La fila de datos conserva `Compra
 dd/mm` y los montos. Se redujo el alto: `p-2.5`, `mb-1.5` entre tarjetas,
 márgenes `mt-1`/`mt-0.5` y barra de progreso de `h-0.5`.
 
+**F-64 · la cuota siguiente no se pierde (hecho 2026-12-22)**: una compra en
+tarjeta de 3 cuotas (RappiCard) mostraba solo la cuota 1; la 2/3 no existía.
+Causa: al **reversar** el pago de una compra en cuotas, `reverse-pay` devolvía
+`remainingBalance = capitalPaid` (solo el capital de esa cuota) en vez del
+pendiente de toda la compra, y al volver a pagar `balanceAfterPayment` daba 0:
+no se creaba la siguiente cuota. Arreglos: (1) `reverse-pay` restaura
+`capitalPaid + pendiente de la cuota siguiente` (o reconstruye desde el plan si
+ya no existe); (2) `lib/installment-payment.ts` gana
+`getPurchaseRemainingCapital` — si una fila perdió su `remainingBalance` pero
+tiene cuotas por delante, se reconstruye con `totalAmount − cuotas anteriores ×
+cuota`; se usa en `pay`, `reverse-pay` y los filtros de cuotas de las pantallas;
+(3) reparación de datos en producción: se creó la cuota 2/3 pendiente
+(`cmxf64repair00000000000002`, vence 2027-01-03) y se restauró el pendiente de
+la cuota 1. Respaldo previo: `backups/installments_before_f64.sql`. Ojo: el
+saldo de la deuda ya incluía esos $102.666,67; la reparación no lo cambió.
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
