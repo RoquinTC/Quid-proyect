@@ -112,6 +112,24 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
 
 ---
 
+## 8b. La proyección del saldo (F-41, F-65)
+
+- Parte del **disponible** de hoy: cuentas y bolsillos **no apartados** (mismo
+  criterio que `balanceBreakdown`). Las tarjetas de crédito nunca son dinero.
+- Cada pago se descuenta de la **cuenta o bolsillo que tiene asignado** (cuota
+  de deuda → cuenta de la cuota o de la deuda; pago recurrente → su cuenta; en
+  transferencias sale del origen y entra al destino).
+- Lo que se paga desde una cuenta o bolsillo **apartado** no toca el
+  disponible: se proyecta en el bloque **apartado**, con sus propios pagos.
+- Un pago **sin cuenta asignada** se descuenta del disponible (conservador).
+- El motor es `lib/finance/projection.ts` (`buildProjectionBuckets` +
+  `buildAccountProjection`). La UI muestra el desglose por cuenta/bolsillo y
+  avisa si una cuenta concreta se queda en negativo (hay que pasarle plata).
+- No se inventan ingresos futuros: solo entran los pagos programados que ya
+  existen.
+
+---
+
 ## 9. Si vas a tocar cálculos de dinero
 
 1. Busca si ya existe una función en `src/lib/finance/`. Si existe, úsala.

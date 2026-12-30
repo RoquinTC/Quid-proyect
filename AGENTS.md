@@ -572,6 +572,20 @@ cuota`; se usa en `pay`, `reverse-pay` y los filtros de cuotas de las pantallas;
 la cuota 1. Respaldo previo: `backups/installments_before_f64.sql`. Ojo: el
 saldo de la deuda ya incluía esos $102.666,67; la reparación no lo cambió.
 
+**F-65 · proyección por cuenta y bolsillo (hecho 2026-12-29)**:
+`/api/finance/projection` ya no suma solo las cuentas principales ni resta
+todos los pagos de ese total. `lib/finance/projection.ts` añade
+`buildProjectionBuckets` (cuentas + bolsillos, respetando `excludeFromAvailable`
+y sin tarjetas de crédito) y `buildAccountProjection`: cada evento se carga a
+la cuenta/bolsillo que lo paga (`accountId`/`subAccountId`; en transferencias
+sale del origen y entra al destino); los pagos de cuentas/bolsillos apartados
+no tocan el disponible. La respuesta trae `available` (campos de siempre),
+`apartado` y `total` (cada uno con sus días), y `buckets` con saldo inicial,
+mínimo y pagos por cuenta/bolsillo. `ProjectionView` muestra el desglose y el
+día con saldo disponible y apartado. El evento de cuota lleva la cuenta y el
+bolsillo, y las cuotas de una misma tarjeta solo se agrupan si salen del mismo
+lugar. Tests: `finance-projection-buckets.test.ts` (10).
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
