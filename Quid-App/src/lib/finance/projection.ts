@@ -18,6 +18,14 @@ export type ProjectionEvent = {
   /** expense | transfer | income */
   type: string;
   description: string;
+  /** F-65 · Cuenta/bolsillo de donde sale (o donde entra, si es ingreso). */
+  accountId?: string | null;
+  subAccountId?: string | null;
+  /** F-65 · Destino cuando es una transferencia entre cuentas propias. */
+  destinationAccountId?: string | null;
+  destinationSubAccountId?: string | null;
+  /** F-65 · Nombre visible de la cuenta/bolsillo que paga. Lo pone el motor. */
+  bucketName?: string;
 };
 
 export type ProjectionDay = {
@@ -154,6 +162,12 @@ export type InstallmentLike = {
   /** Día de la próxima cuota. */
   nextPaymentDate: Date;
   isPaid: boolean;
+  /** F-65 · Cuenta/bolsillo desde donde se paga la cuota. */
+  accountId?: string | null;
+  subAccountId?: string | null;
+  /** F-65 · Cuenta/bolsillo de la deuda (respaldo si la cuota no tiene). */
+  debtAccountId?: string | null;
+  debtSubAccountId?: string | null;
 };
 
 /** Cuota total = capital + interés + otros cargos. */
@@ -176,12 +190,17 @@ export function installmentEvents(
 
   // F-60 · una sola línea por deuda y día: si una tarjeta tiene tres compras
   // que vencen el mismo día, se muestra la suma, no tres renglones.
+  // F-65 · ...pero solo si se pagan desde el mismo lugar: si una compra se paga
+  // desde un bolsillo y otra desde otro, cada una va a su bolsillo.
   const grouped = new Map<string, ProjectionEvent & { count: number }>();
 
   for (const row of rows) {
     if (row.isPaid) continue;
     const amount = installmentTotal(row);
     if (amount <= 0) continue;
+
+    const accountId = row.accountId ?? row.debtAccountId ?? null;
+    const subAccountId = row.subAccountId ?? row.debtSubAccountId ?? null;
 
     const remaining = Math.max(0, row.totalInstallments - row.currentInstallment + 1);
     if (remaining === 0) continue;
@@ -201,7 +220,7 @@ export function installmentEvents(
       due.setMonth(due.getMonth() + index);
       const key = toDateKey(due);
       if (key > toKey) break;
-      const groupKey = `${key}|${row.debtName}`;
+      const groupKey = `${key}|${row.debtName}|${accountId ?? ""}|${subAccountId ?? ""}`;
       const existing = grouped.get(groupKey);
       if (existing) {
         existing.amount = Math.round((existing.amount + amount) * 100) / 100;
@@ -213,6 +232,8 @@ export function installmentEvents(
           amount,
           type: "expense",
           description: `Cuota ${row.currentInstallment + index}/${row.totalInstallments} · ${row.debtName}`,
+          accountId,
+          subAccountId,
           count: 1,
         });
       }
@@ -220,4 +241,271 @@ export function installmentEvents(
   }
 
   return [...grouped.values()].map(({ count: _count, ...event }) => event);
+}
+
+/**
+ * F-65 · Proyección por cuenta y bolsillo.
+ *
+ * Antes la proyección partía del dinero de las cuentas principales (sin
+ * bolsillos) y restaba TODOS los pagos de ese total, como si todo se pagara
+ * desde la cuenta principal. Si una compra de la tarjeta se paga desde un
+ * bolsillo, el disponible no debería moverse: la plata sale del bolsillo.
+ *
+ * El motor arma un "frasco" por cuenta y por bolsillo, le asigna sus eventos
+ * según la cuenta/bolsillo que paga, y proyecta cada uno por separado. Luego
+ * suma: `available` (lo que se puede usar), `apartado` y `total`.
+ */
+export type ProjectionBucket = {
+  id: string;
+  name: string;
+  kind: "account" | "pocket";
+  parentName?: string;
+  /** ¿Es dinero disponible o está apartado? (mismo criterio que `available.ts`). */
+  available: boolean;
+  balance: number;
+};
+
+export type BucketProjectionSummary = {
+  id: string;
+  name: string;
+  kind: "account" | "pocket" | "unassigned";
+  parentName?: string;
+  available: boolean;
+  startBalance: number;
+  endBalance: number;
+  lowest: { date: string; balance: number } | null;
+  daysInRed: number;
+  eventCount: number;
+};
+
+export type AccountProjection = {
+  /** Lo que se puede usar: cuentas y bolsillos disponibles + pagos sin cuenta. */
+  available: ProjectionResult;
+  /** Lo que está apartado: sus cuentas y bolsillos, con sus propios pagos. */
+  apartado: ProjectionResult;
+  /** Todo el dinero junto. */
+  total: ProjectionResult;
+  buckets: BucketProjectionSummary[];
+};
+
+type NumericLike = number | string | { toString(): string } | null | undefined;
+
+export type BucketAccountLike = {
+  id: string;
+  name: string;
+  type: string;
+  balance: NumericLike;
+  excludeFromAvailable?: boolean;
+  subAccounts?: Array<{
+    id: string;
+    name: string;
+    balance: NumericLike;
+    excludeFromAvailable?: boolean;
+  }>;
+};
+
+function toAmount(value: NumericLike): number {
+  if (value === null || value === undefined) return 0;
+  const numeric = Number(value.toString());
+  return Number.isFinite(numeric) ? numeric : 0;
+}
+
+/** F-65 · Arma los frascos a partir de las cuentas con sus bolsillos. */
+export function buildProjectionBuckets(accounts: BucketAccountLike[]): ProjectionBucket[] {
+  const buckets: ProjectionBucket[] = [];
+  for (const account of accounts) {
+    // La tarjeta de crédito es deuda, no dinero (mismo criterio que la ruta).
+    if (account.type === "credit_card") continue;
+    buckets.push({
+      id: `acc:${account.id}`,
+      name: account.name,
+      kind: "account",
+      available: !account.excludeFromAvailable,
+      balance: toAmount(account.balance),
+    });
+    for (const sub of account.subAccounts ?? []) {
+      buckets.push({
+        id: `sub:${sub.id}`,
+        name: sub.name,
+        kind: "pocket",
+        parentName: account.name,
+        // Mismo criterio que `balanceBreakdown`: cada bolsillo tiene su marca.
+        available: !sub.excludeFromAvailable,
+        balance: toAmount(sub.balance),
+      });
+    }
+  }
+  return buckets;
+}
+
+const UNASSIGNED_BUCKET_ID = "unassigned";
+const UNASSIGNED_BUCKET_NAME = "Sin cuenta asignada";
+
+function bucketIdFor(
+  accountId?: string | null,
+  subAccountId?: string | null
+): string | null {
+  if (subAccountId) return `sub:${subAccountId}`;
+  if (accountId) return `acc:${accountId}`;
+  return null;
+}
+
+function mergeProjections(
+  parts: ProjectionResult[],
+  today: Date,
+  days: number
+): ProjectionResult {
+  if (parts.length === 0) return buildProjection(0, [], today, days);
+
+  const mergedDays: ProjectionDay[] = parts[0].days.map((_, index) => ({
+    date: parts[0].days[index].date,
+    balance: 0,
+    events: [],
+  }));
+
+  let totalIn = 0;
+  let totalOut = 0;
+  let startBalance = 0;
+
+  for (const part of parts) {
+    startBalance += part.startBalance;
+    totalIn += part.totalIn;
+    totalOut += part.totalOut;
+    part.days.forEach((day, index) => {
+      mergedDays[index].balance += day.balance;
+      mergedDays[index].events.push(...day.events);
+    });
+  }
+
+  let lowest: ProjectionDay | null = mergedDays[0] ?? null;
+  let daysInRed = 0;
+  for (const day of mergedDays) {
+    day.balance = Math.round(day.balance * 100) / 100;
+    if (lowest === null || day.balance < lowest.balance) lowest = day;
+    if (day.balance < 0) daysInRed += 1;
+  }
+
+  const round2 = (value: number) => Math.round(value * 100) / 100;
+
+  return {
+    days: mergedDays,
+    startBalance: round2(startBalance),
+    endBalance: mergedDays.length ? mergedDays[mergedDays.length - 1].balance : round2(startBalance),
+    lowest,
+    daysInRed,
+    totalIn: round2(totalIn),
+    totalOut: round2(totalOut),
+  };
+}
+
+export function buildAccountProjection(
+  buckets: ProjectionBucket[],
+  events: ProjectionEvent[],
+  today: Date,
+  days: number
+): AccountProjection {
+  const known = new Set(buckets.map((bucket) => bucket.id));
+  const nameById = new Map(buckets.map((bucket) => [bucket.id, bucket.name]));
+  const perBucket = new Map<string, ProjectionEvent[]>();
+
+  const push = (bucketId: string, event: ProjectionEvent) => {
+    const list = perBucket.get(bucketId);
+    if (list) list.push(event);
+    else perBucket.set(bucketId, [event]);
+  };
+
+  for (const event of events) {
+    const source = bucketIdFor(event.accountId, event.subAccountId);
+    const sourceBucket = source && known.has(source) ? source : null;
+
+    if (event.type === "income") {
+      // El ingreso entra a su cuenta/bolsillo; si no está identificado, al pozo
+      // general de lo disponible (es dinero que va a llegar).
+      const target = sourceBucket ?? UNASSIGNED_BUCKET_ID;
+      push(target, {
+        ...event,
+        bucketName: nameById.get(target) ?? UNASSIGNED_BUCKET_NAME,
+      });
+    } else if (event.type === "transfer") {
+      // Transferencia entre cuentas propias: sale del origen y entra al destino.
+      const target = sourceBucket ?? UNASSIGNED_BUCKET_ID;
+      push(target, {
+        ...event,
+        bucketName: nameById.get(target) ?? UNASSIGNED_BUCKET_NAME,
+      });
+      const destination = bucketIdFor(
+        event.destinationAccountId,
+        event.destinationSubAccountId
+      );
+      if (destination && known.has(destination)) {
+        push(destination, {
+          ...event,
+          type: "income",
+          bucketName: nameById.get(destination) ?? destination,
+        });
+      }
+    } else {
+      // Gasto / pago de deuda: sale de la cuenta o bolsillo que lo paga. Si no
+      // se sabe cuál, se descuenta de lo disponible (conservador).
+      const target = sourceBucket ?? UNASSIGNED_BUCKET_ID;
+      push(target, {
+        ...event,
+        bucketName: nameById.get(target) ?? UNASSIGNED_BUCKET_NAME,
+      });
+    }
+  }
+
+  const summaries: BucketProjectionSummary[] = [];
+  const availableParts: ProjectionResult[] = [];
+  const apartadoParts: ProjectionResult[] = [];
+  const totalParts: ProjectionResult[] = [];
+
+  for (const bucket of buckets) {
+    const bucketEvents = perBucket.get(bucket.id) ?? [];
+    const projection = buildProjection(bucket.balance, bucketEvents, today, days);
+    summaries.push({
+      id: bucket.id,
+      name: bucket.name,
+      kind: bucket.kind,
+      parentName: bucket.parentName,
+      available: bucket.available,
+      startBalance: projection.startBalance,
+      endBalance: projection.endBalance,
+      lowest: projection.lowest
+        ? { date: projection.lowest.date, balance: projection.lowest.balance }
+        : null,
+      daysInRed: projection.daysInRed,
+      eventCount: bucketEvents.length,
+    });
+    totalParts.push(projection);
+    if (bucket.available) availableParts.push(projection);
+    else apartadoParts.push(projection);
+  }
+
+  const unassignedEvents = perBucket.get(UNASSIGNED_BUCKET_ID) ?? [];
+  if (unassignedEvents.length > 0) {
+    const projection = buildProjection(0, unassignedEvents, today, days);
+    summaries.push({
+      id: UNASSIGNED_BUCKET_ID,
+      name: UNASSIGNED_BUCKET_NAME,
+      kind: "unassigned",
+      available: true,
+      startBalance: projection.startBalance,
+      endBalance: projection.endBalance,
+      lowest: projection.lowest
+        ? { date: projection.lowest.date, balance: projection.lowest.balance }
+        : null,
+      daysInRed: projection.daysInRed,
+      eventCount: unassignedEvents.length,
+    });
+    totalParts.push(projection);
+    availableParts.push(projection);
+  }
+
+  return {
+    available: mergeProjections(availableParts, today, days),
+    apartado: mergeProjections(apartadoParts, today, days),
+    total: mergeProjections(totalParts, today, days),
+    buckets: summaries,
+  };
 }

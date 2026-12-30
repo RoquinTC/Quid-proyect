@@ -1,6 +1,16 @@
 {
-  "currentVersion": "1.1.82",
+  "currentVersion": "1.1.83",
   "releases": [
+    {
+      "version": "1.1.83",
+      "date": "2026-12-30",
+      "title": "Quid 1.1.83",
+      "changes": [
+        "La proyeccion ahora tiene en cuenta cuentas y bolsillos disponibles",
+        "Cada pago sale de la cuenta o bolsillo que lo paga",
+        "Lo apartado se proyecta aparte, con sus propios pagos"
+      ]
+    },
     {
       "version": "1.1.82",
       "date": "2026-12-23",

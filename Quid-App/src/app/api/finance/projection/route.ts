@@ -4,7 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { toNumber } from "@/lib/decimal-serializer";
 import {
-  buildProjection,
+  buildAccountProjection,
+  buildProjectionBuckets,
   installmentEvents,
   toDateKey,
   type ProjectionEvent,
@@ -13,10 +14,14 @@ import {
 /**
  * F-41 · Proyección del saldo día a día.
  *
- * Parte de lo que hay disponible HOY (cuentas, sin tarjetas de crédito ni las
- * marcadas como excluidas) y aplica los pagos programados que ya existen.
+ * Parte de lo disponible HOY y aplica los pagos programados que ya existen.
  * No inventa ingresos futuros: si la nómina está registrada como recurrente,
  * entra; si no, no aparece.
+ *
+ * F-65 · La proyección es por cuenta y bolsillo: cada pago sale de la cuenta o
+ * bolsillo que tiene asignado, y el dinero de los bolsillos disponibles entra
+ * en el total. Antes se sumaban solo las cuentas principales y se restaba todo
+ * de ahí, como si todo se pagara desde la cuenta principal.
  *
  * Es una proyección, no una promesa: se recalcula con cada consulta.
  */
@@ -35,23 +40,35 @@ export async function GET(req: NextRequest) {
     const requested = Number(searchParams.get("days")) || DEFAULT_DAYS;
     const days = Math.max(1, Math.min(requested, MAX_DAYS));
 
-    // Saldo disponible hoy: todo menos tarjetas de crédito (son deuda, no
-    // dinero) y lo que el usuario excluyó a propósito.
+    // Cuentas con sus bolsillos. Las tarjetas de crédito no entran: son deuda,
+    // no dinero. La marca de "apartado" se respeta en cuenta y en bolsillo.
     const accounts = await db.account.findMany({
       where: { userId: session.user.id },
-      select: { id: true, name: true, type: true, balance: true, excludeFromAvailable: true },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        balance: true,
+        excludeFromAvailable: true,
+        subAccounts: {
+          select: {
+            id: true,
+            name: true,
+            balance: true,
+            excludeFromAvailable: true,
+          },
+        },
+      },
     });
 
-    const startBalance = accounts
-      .filter((account) => account.type !== "credit_card" && !account.excludeFromAvailable)
-      .reduce((sum, account) => sum + toNumber(account.balance), 0);
+    const buckets = buildProjectionBuckets(accounts);
 
     const today = new Date();
     const from = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const to = new Date(from.getTime());
     to.setDate(to.getDate() + days);
 
-    // Pagos programados dentro de la ventana.
+    // Pagos programados dentro de la ventana, con la cuenta/bolsillo que paga.
     const payments = await db.recurringPayment.findMany({
       where: {
         userId: session.user.id,
@@ -64,6 +81,10 @@ export async function GET(req: NextRequest) {
         amount: true,
         type: true,
         scheduledDate: true,
+        accountId: true,
+        subAccountId: true,
+        destinationAccountId: true,
+        destinationSubAccountId: true,
       },
       orderBy: { scheduledDate: "asc" },
     });
@@ -73,10 +94,15 @@ export async function GET(req: NextRequest) {
       amount: toNumber(payment.amount),
       type: payment.type,
       description: payment.description,
+      accountId: payment.accountId,
+      subAccountId: payment.subAccountId,
+      destinationAccountId: payment.destinationAccountId,
+      destinationSubAccountId: payment.destinationSubAccountId,
     }));
 
     // F-59 · Cuotas de deuda: sin esto el saldo proyectado salía inflado,
     // porque la cuota del crédito o de la tarjeta no se descontaba.
+    // F-65 · Con la cuenta/bolsillo que paga cada cuota.
     const installments = await db.installment.findMany({
       where: {
         debt: { userId: session.user.id },
@@ -93,7 +119,9 @@ export async function GET(req: NextRequest) {
         totalInstallments: true,
         nextPaymentDate: true,
         isPaid: true,
-        debt: { select: { name: true } },
+        accountId: true,
+        subAccountId: true,
+        debt: { select: { name: true, accountId: true, subAccountId: true } },
       },
     });
 
@@ -109,6 +137,10 @@ export async function GET(req: NextRequest) {
         totalInstallments: row.totalInstallments,
         nextPaymentDate: row.nextPaymentDate,
         isPaid: row.isPaid,
+        accountId: row.accountId,
+        subAccountId: row.subAccountId,
+        debtAccountId: row.debt.accountId,
+        debtSubAccountId: row.debt.subAccountId,
       })),
       from,
       to
@@ -122,7 +154,15 @@ export async function GET(req: NextRequest) {
         paymentDate: { not: null },
         monthlyPayment: { not: null },
       },
-      select: { id: true, name: true, paymentDate: true, monthlyPayment: true, currentBalance: true },
+      select: {
+        id: true,
+        name: true,
+        paymentDate: true,
+        monthlyPayment: true,
+        currentBalance: true,
+        accountId: true,
+        subAccountId: true,
+      },
     });
 
     const debtsWithInstallments = new Set(installments.map((row) => row.debt.name));
@@ -139,6 +179,8 @@ export async function GET(req: NextRequest) {
             amount,
             type: "expense",
             description: `Pago tarjeta · ${card.name}`,
+            accountId: card.accountId,
+            subAccountId: card.subAccountId,
           });
         }
         cursor.setDate(cursor.getDate() + 1);
@@ -147,19 +189,37 @@ export async function GET(req: NextRequest) {
 
     events.push(...debtEvents, ...cardEvents);
 
-    const projection = buildProjection(startBalance, events, from, days);
+    const projection = buildAccountProjection(buckets, events, from, days);
 
     return NextResponse.json({
-      startBalance: projection.startBalance,
-      endBalance: projection.endBalance,
-      lowest: projection.lowest,
-      daysInRed: projection.daysInRed,
-      totalIn: projection.totalIn,
-      totalOut: projection.totalOut,
-      days: projection.days,
-      accountsConsidered: accounts.filter(
-        (account) => account.type !== "credit_card" && !account.excludeFromAvailable
-      ).length,
+      // Resumen principal: dinero DISPONIBLE (cuentas y bolsillos disponibles).
+      startBalance: projection.available.startBalance,
+      endBalance: projection.available.endBalance,
+      lowest: projection.available.lowest,
+      daysInRed: projection.available.daysInRed,
+      totalIn: projection.available.totalIn,
+      totalOut: projection.available.totalOut,
+      days: projection.available.days,
+      // F-65 · lo apartado y el total, cada uno con sus propios pagos.
+      apartado: {
+        startBalance: projection.apartado.startBalance,
+        endBalance: projection.apartado.endBalance,
+        lowest: projection.apartado.lowest,
+        daysInRed: projection.apartado.daysInRed,
+        totalIn: projection.apartado.totalIn,
+        totalOut: projection.apartado.totalOut,
+        days: projection.apartado.days,
+      },
+      total: {
+        startBalance: projection.total.startBalance,
+        endBalance: projection.total.endBalance,
+        lowest: projection.total.lowest,
+        daysInRed: projection.total.daysInRed,
+        days: projection.total.days,
+      },
+      buckets: projection.buckets,
+      accountsConsidered: buckets.filter((bucket) => bucket.available).length,
+      apartadoBuckets: buckets.filter((bucket) => !bucket.available).length,
       paymentsInWindow: payments.length,
       installmentsInWindow: debtEvents.length,
       cardPaymentsInWindow: cardEvents.length,
