@@ -26,6 +26,11 @@ export type ProjectionEvent = {
   /** F-65 · Destino cuando es una transferencia entre cuentas propias. */
   destinationAccountId?: string | null;
   destinationSubAccountId?: string | null;
+  /** F-68 · Efecto real en el saldo global. Lo calcula el motor. */
+  delta?: number;
+  /** F-68 · Metadatos para reconocer aportes a metas/CDT y transferencias internas. */
+  savingsGoalId?: string | null;
+  category?: string | null;
   /** F-65 · Nombre visible de la cuenta/bolsillo que paga. Lo pone el motor. */
   bucketName?: string;
 };
@@ -52,6 +57,16 @@ export type ProjectionResult = {
   totalIn: number;
   totalOut: number;
 };
+
+/** Lo que suma un movimiento al saldo global: usa `delta` si el motor ya lo calculó. */
+export function eventDelta(
+  event: Pick<ProjectionEvent, "type" | "amount" | "delta">
+): number {
+  if (typeof event.delta === "number" && Number.isFinite(event.delta)) {
+    return event.delta;
+  }
+  return event.type === "income" ? event.amount : -event.amount;
+}
 
 /** Suma los días: la fecha de entrada no se modifica. */
 function addDays(date: Date, days: number): Date {
@@ -136,14 +151,10 @@ export function buildProjection(
     const dayEvents = byDate.get(key) ?? [];
 
     for (const event of dayEvents) {
-      // Solo los ingresos suman; gastos y transferencias restan.
-      if (event.type === "income") {
-        balance += event.amount;
-        totalIn += event.amount;
-      } else {
-        balance -= event.amount;
-        totalOut += event.amount;
-      }
+      const delta = eventDelta(event);
+      balance += delta;
+      if (delta >= 0) totalIn += delta;
+      else totalOut += -delta;
     }
 
     result.push({ date: key, balance: Math.round(balance * 100) / 100, events: dayEvents });
@@ -226,8 +237,8 @@ export function installmentEvents(
 
   // F-60 · una sola línea por deuda y día: si una tarjeta tiene tres compras
   // que vencen el mismo día, se muestra la suma, no tres renglones.
-  // F-65 · ...pero solo si se pagan desde el mismo lugar: si una compra se paga
-  // desde un bolsillo y otra desde otro, cada una va a su bolsillo.
+  // F-68 · la proyección es global: no importa desde qué cuenta o bolsillo se
+  // pague cada cuota; lo que cuenta es el monto que sale ese día.
   const grouped = new Map<string, ProjectionEvent & { count: number }>();
 
   for (const row of rows) {
@@ -256,7 +267,7 @@ export function installmentEvents(
       due.setMonth(due.getMonth() + index);
       const key = toDateKey(due);
       if (key > toKey) break;
-      const groupKey = `${key}|${row.debtName}|${accountId ?? ""}|${subAccountId ?? ""}`;
+      const groupKey = `${key}|${row.debtName}`;
       const existing = grouped.get(groupKey);
       if (existing) {
         existing.amount = Math.round((existing.amount + amount) * 100) / 100;
@@ -280,16 +291,11 @@ export function installmentEvents(
 }
 
 /**
- * F-65 · Proyección por cuenta y bolsillo.
+ * F-65 · Registro de cuentas y bolsillos.
  *
- * Antes la proyección partía del dinero de las cuentas principales (sin
- * bolsillos) y restaba TODOS los pagos de ese total, como si todo se pagara
- * desde la cuenta principal. Si una compra de la tarjeta se paga desde un
- * bolsillo, el disponible no debería moverse: la plata sale del bolsillo.
- *
- * El motor arma un "frasco" por cuenta y por bolsillo, le asigna sus eventos
- * según la cuenta/bolsillo que paga, y proyecta cada uno por separado. Luego
- * suma: `available` (lo que se puede usar), `apartado` y `total`.
+ * F-68 · Ya no se proyecta cada frasco por separado. Este registro solo sirve
+ * para dos cosas: sumar el disponible de hoy y saber si una cuenta/bolsillo
+ * está marcado como "excluir de disponible" al clasificar transferencias.
  */
 export type ProjectionBucket = {
   id: string;
@@ -299,29 +305,6 @@ export type ProjectionBucket = {
   /** ¿Es dinero disponible o está apartado? (mismo criterio que `available.ts`). */
   available: boolean;
   balance: number;
-};
-
-export type BucketProjectionSummary = {
-  id: string;
-  name: string;
-  kind: "account" | "pocket" | "unassigned";
-  parentName?: string;
-  available: boolean;
-  startBalance: number;
-  endBalance: number;
-  lowest: { date: string; balance: number } | null;
-  daysInRed: number;
-  eventCount: number;
-};
-
-export type AccountProjection = {
-  /** Lo que se puede usar: cuentas y bolsillos disponibles + pagos sin cuenta. */
-  available: ProjectionResult;
-  /** Lo que está apartado: sus cuentas y bolsillos, con sus propios pagos. */
-  apartado: ProjectionResult;
-  /** Todo el dinero junto. */
-  total: ProjectionResult;
-  buckets: BucketProjectionSummary[];
 };
 
 type NumericLike = number | string | { toString(): string } | null | undefined;
@@ -374,7 +357,6 @@ export function buildProjectionBuckets(accounts: BucketAccountLike[]): Projectio
   return buckets;
 }
 
-const UNASSIGNED_BUCKET_ID = "unassigned";
 const UNASSIGNED_BUCKET_NAME = "Sin cuenta asignada";
 
 function bucketIdFor(
@@ -386,162 +368,112 @@ function bucketIdFor(
   return null;
 }
 
-function mergeProjections(
-  parts: ProjectionResult[],
-  today: Date,
-  days: number
-): ProjectionResult {
-  if (parts.length === 0) return buildProjection(0, [], today, days);
-
-  const mergedDays: ProjectionDay[] = parts[0].days.map((_, index) => ({
-    date: parts[0].days[index].date,
-    balance: 0,
-    events: [],
-  }));
-
-  let totalIn = 0;
-  let totalOut = 0;
-  let startBalance = 0;
-
-  for (const part of parts) {
-    startBalance += part.startBalance;
-    totalIn += part.totalIn;
-    totalOut += part.totalOut;
-    part.days.forEach((day, index) => {
-      mergedDays[index].balance += day.balance;
-      mergedDays[index].events.push(...day.events);
-    });
+/**
+ * F-68 · ¿Es una transferencia interna que no debe mover el saldo global?
+ *
+ * - Aporte a un bolsillo propio (destino es una subcuenta).
+ * - Aporte a una meta de ahorro (`savingsGoalId`).
+ * - Traslado a un CDT propio (categoría/descripción lo identifica).
+ *
+ * El bolsillo puede estar marcado como "excluir de disponible": aun así es
+ * plata propia moviéndose dentro del mismo patrimonio, por eso se ignora.
+ */
+export function isInternalTransfer(
+  event: Pick<
+    ProjectionEvent,
+    "type" | "description" | "destinationSubAccountId" | "savingsGoalId" | "category"
+  >
+): boolean {
+  if (event.type !== "transfer") return false;
+  if (event.savingsGoalId) return true;
+  if (event.destinationSubAccountId) return true;
+  const category = (event.category ?? "").toLowerCase();
+  if (
+    category.includes("ahorro") ||
+    category.includes("cdt") ||
+    category.includes("inversi")
+  ) {
+    return true;
   }
-
-  let lowest: ProjectionDay | null = mergedDays[0] ?? null;
-  let daysInRed = 0;
-  for (const day of mergedDays) {
-    day.balance = Math.round(day.balance * 100) / 100;
-    if (lowest === null || day.balance < lowest.balance) lowest = day;
-    if (day.balance < 0) daysInRed += 1;
-  }
-
-  const round2 = (value: number) => Math.round(value * 100) / 100;
-
-  return {
-    days: mergedDays,
-    startBalance: round2(startBalance),
-    endBalance: mergedDays.length ? mergedDays[mergedDays.length - 1].balance : round2(startBalance),
-    lowest,
-    daysInRed,
-    totalIn: round2(totalIn),
-    totalOut: round2(totalOut),
-  };
+  const description = (event.description ?? "").toLowerCase();
+  return description.includes("aporte meta") || description.includes("cdt");
 }
 
-export function buildAccountProjection(
+/**
+ * F-68 · Proyección GLOBAL del dinero disponible.
+ *
+ * Hay un solo saldo: la suma de las cuentas y bolsillos disponibles hoy. No se
+ * proyecta cuenta por cuenta ni se muestra un bloque "apartado".
+ *
+ * Regla de movimiento:
+ * - Ingreso real: suma (entra plata de afuera).
+ * - Gasto real: resta (sale plata hacia afuera), se pague de la cuenta que sea.
+ * - Transferencia interna (cuentas propias, bolsillos propios, CDT propio): no
+ *   cambia el total y no se muestra.
+ * - Excepción: una transferencia que termina en una cuenta/bolsillo marcado
+ *   como "excluir de disponible" saca esa plata del disponible y se trata como
+ *   gasto. Si una transferencia sale de una cuenta excluida hacia una
+ *   disponible, ocurre lo contrario: entra al disponible.
+ *
+ * Los movimientos con efecto cero se excluyen de la línea de tiempo.
+ */
+export function buildGlobalProjection(
   buckets: ProjectionBucket[],
   events: ProjectionEvent[],
   today: Date,
   days: number
-): AccountProjection {
-  const known = new Set(buckets.map((bucket) => bucket.id));
-  const nameById = new Map(buckets.map((bucket) => [bucket.id, bucket.name]));
-  const perBucket = new Map<string, ProjectionEvent[]>();
+): ProjectionResult {
+  const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
+  const startBalance = buckets.reduce(
+    (sum, bucket) => sum + (bucket.available ? bucket.balance : 0),
+    0
+  );
 
-  const push = (bucketId: string, event: ProjectionEvent) => {
-    const list = perBucket.get(bucketId);
-    if (list) list.push(event);
-    else perBucket.set(bucketId, [event]);
-  };
+  const effective: ProjectionEvent[] = [];
 
   for (const event of events) {
-    const source = bucketIdFor(event.accountId, event.subAccountId);
-    const sourceBucket = source && known.has(source) ? source : null;
+    const sourceKey = bucketIdFor(event.accountId, event.subAccountId);
+    const destinationKey = bucketIdFor(
+      event.destinationAccountId,
+      event.destinationSubAccountId
+    );
+    const source = sourceKey ? byId.get(sourceKey) : undefined;
+    const destination = destinationKey ? byId.get(destinationKey) : undefined;
+
+    let delta = 0;
 
     if (event.type === "income") {
-      // El ingreso entra a su cuenta/bolsillo; si no está identificado, al pozo
-      // general de lo disponible (es dinero que va a llegar).
-      const target = sourceBucket ?? UNASSIGNED_BUCKET_ID;
-      push(target, {
-        ...event,
-        bucketName: nameById.get(target) ?? UNASSIGNED_BUCKET_NAME,
-      });
+      // Ingreso real: entra plata de afuera.
+      delta = event.amount;
     } else if (event.type === "transfer") {
-      // Transferencia entre cuentas propias: sale del origen y entra al destino.
-      const target = sourceBucket ?? UNASSIGNED_BUCKET_ID;
-      push(target, {
-        ...event,
-        bucketName: nameById.get(target) ?? UNASSIGNED_BUCKET_NAME,
-      });
-      const destination = bucketIdFor(
-        event.destinationAccountId,
-        event.destinationSubAccountId
-      );
-      if (destination && known.has(destination)) {
-        push(destination, {
-          ...event,
-          type: "income",
-          bucketName: nameById.get(destination) ?? destination,
-        });
+      if (isInternalTransfer(event)) continue;
+
+      // Una cuenta sin identificar se trata como disponible (conservador);
+      // un destino desconocido se trata como fuera del disponible.
+      const sourceAvailable = source ? source.available : true;
+      const destinationAvailable = destination ? destination.available : false;
+
+      if (sourceAvailable && !destinationAvailable) {
+        delta = -event.amount; // sale del disponible → gasto
+      } else if (!sourceAvailable && destinationAvailable) {
+        delta = event.amount; // entra al disponible → ingreso
+      } else {
+        continue; // ambos disponibles o ambos excluidos: no cambia el total
       }
     } else {
-      // Gasto / pago de deuda: sale de la cuenta o bolsillo que lo paga. Si no
-      // se sabe cuál, se descuenta de lo disponible (conservador).
-      const target = sourceBucket ?? UNASSIGNED_BUCKET_ID;
-      push(target, {
-        ...event,
-        bucketName: nameById.get(target) ?? UNASSIGNED_BUCKET_NAME,
-      });
+      // Gasto real (incluye cuotas y pagos de tarjeta), aunque se pague desde
+      // una cuenta o bolsillo marcado como excluido del disponible.
+      delta = -event.amount;
     }
-  }
 
-  const summaries: BucketProjectionSummary[] = [];
-  const availableParts: ProjectionResult[] = [];
-  const apartadoParts: ProjectionResult[] = [];
-  const totalParts: ProjectionResult[] = [];
+    if (!delta) continue;
 
-  for (const bucket of buckets) {
-    const bucketEvents = perBucket.get(bucket.id) ?? [];
-    const projection = buildProjection(bucket.balance, bucketEvents, today, days);
-    summaries.push({
-      id: bucket.id,
-      name: bucket.name,
-      kind: bucket.kind,
-      parentName: bucket.parentName,
-      available: bucket.available,
-      startBalance: projection.startBalance,
-      endBalance: projection.endBalance,
-      lowest: projection.lowest
-        ? { date: projection.lowest.date, balance: projection.lowest.balance }
-        : null,
-      daysInRed: projection.daysInRed,
-      eventCount: bucketEvents.length,
+    effective.push({
+      ...event,
+      delta,
+      bucketName: source?.name ?? UNASSIGNED_BUCKET_NAME,
     });
-    totalParts.push(projection);
-    if (bucket.available) availableParts.push(projection);
-    else apartadoParts.push(projection);
   }
 
-  const unassignedEvents = perBucket.get(UNASSIGNED_BUCKET_ID) ?? [];
-  if (unassignedEvents.length > 0) {
-    const projection = buildProjection(0, unassignedEvents, today, days);
-    summaries.push({
-      id: UNASSIGNED_BUCKET_ID,
-      name: UNASSIGNED_BUCKET_NAME,
-      kind: "unassigned",
-      available: true,
-      startBalance: projection.startBalance,
-      endBalance: projection.endBalance,
-      lowest: projection.lowest
-        ? { date: projection.lowest.date, balance: projection.lowest.balance }
-        : null,
-      daysInRed: projection.daysInRed,
-      eventCount: unassignedEvents.length,
-    });
-    totalParts.push(projection);
-    availableParts.push(projection);
-  }
-
-  return {
-    available: mergeProjections(availableParts, today, days),
-    apartado: mergeProjections(apartadoParts, today, days),
-    total: mergeProjections(totalParts, today, days),
-    buckets: summaries,
-  };
+  return buildProjection(startBalance, effective, today, days);
 }

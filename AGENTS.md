@@ -654,6 +654,37 @@ lugar. Tests: `finance-projection-buckets.test.ts` (10).
   `projection.test.ts` y `recurring-regeneration.test.ts`. **920 pruebas en 64
   archivos.**
 
+**F-68 · proyección global única (hecho 2026-12-30)**:
+- **Un solo saldo global**, no por cuenta: `buildGlobalProjection` en
+  `lib/finance/projection.ts` parte de la suma del **disponible** (cuentas y
+  bolsillos no bloqueados; sin tarjetas) y devuelve un único `ProjectionResult`.
+  Se eliminó `buildAccountProjection`, los bloques `apartado`/`total`/`buckets`
+  de la API y `mergeProjections`. La vista ya solo consumía `startBalance` y
+  `days`.
+- **Regla de movimiento**:
+  - Ingreso real → suma.
+  - Gasto real → resta, **se pague desde la cuenta o bolsillo que sea**
+    (incluidas cuentas/bolsillos marcados como “excluir de disponible”). El
+    arriendo pagado desde Ualá y las cuotas de RappiCard que salen de Bold ya
+    no desaparecen de la proyección.
+  - Transferencia entre cuentas propias disponibles → se ignora (no cambia el
+    total y no se muestra).
+  - Transferencia a una cuenta/bolsillo marcado como “excluir de disponible” →
+    se considera **gasto** (sale del disponible). Caso Bogotá → Ualá. La
+    inversa (excluida → disponible) suma.
+  - Aporte a bolsillo propio (`destinationSubAccountId`), aporte a meta
+    (`savingsGoalId`) o traslado a CDT (categoría `Ahorros`/`CDT`/`Inversión` o
+    descripción `Aporte meta`/`CDT`) → se ignora aunque el destino esté
+    excluido.
+  - Movimientos con efecto cero se excluyen de los días. `eventDelta` usa
+    `event.delta`; la UI colorea por signo de `delta`.
+- Las cuotas de la misma deuda y día se agrupan sin separar por
+  cuenta/bolsillo (F-60 manda; la proyección es global).
+- Tests: `finance-projection-buckets.test.ts` reescrito para la regla global;
+  `projection-api.test.ts` añade caso con base local (transferencia a cuenta
+  excluida, gasto real desde cuenta excluida, bolsillo/meta/transferencia
+  interna ignorados). **929 pruebas en 64 archivos.**
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).

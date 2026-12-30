@@ -198,7 +198,7 @@ export function ProjectionView() {
                             </p>
                             <span
                               className={`shrink-0 text-sm font-bold ${
-                                entry.events[0].type === "income"
+                                eventDelta(entry.events[0]) >= 0
                                   ? "text-emerald-600 dark:text-emerald-400"
                                   : "text-rose-600 dark:text-rose-400"
                               }`}
@@ -233,7 +233,7 @@ export function ProjectionView() {
                                   </span>
                                   <span
                                     className={`shrink-0 ${
-                                      event.type === "income"
+                                      eventDelta(event) >= 0
                                         ? "text-emerald-600 dark:text-emerald-400"
                                         : "text-rose-600 dark:text-rose-400"
                                     }`}
@@ -273,7 +273,10 @@ export function ProjectionView() {
           )}
 
           <p className="px-1 text-[10px] leading-snug text-gray-400 dark:text-gray-500">
-            Los movimientos de cuentas o bolsillos apartados no afectan este total.
+            Solo se mueven ingresos y gastos reales. Las transferencias entre
+            cuentas propias, aportes a bolsillos y traslados a CDT no cambian el
+            total; si van a una cuenta marcada como «excluir de disponible», sí
+            se restan.
           </p>
         </>
       )}

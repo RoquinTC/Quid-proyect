@@ -1,6 +1,19 @@
 {
-  "currentVersion": "1.1.85",
+  "currentVersion": "1.1.86",
   "releases": [
+    {
+      "version": "1.1.86",
+      "date": "2026-12-30",
+      "title": "Quid 1.1.86",
+      "changes": [
+        "La proyección ahora es un solo saldo global: suma todo el dinero disponible y no proyecta cuenta por cuenta",
+        "Los ingresos y gastos reales mueven el saldo, se paguen desde la cuenta o bolsillo que sea",
+        "Las transferencias entre cuentas propias, aportes a bolsillos y traslados a CDT ya no cambian el total",
+        "Una transferencia a una cuenta marcada como excluida del disponible sí se descuenta como gasto",
+        "El arriendo pagado desde Ualá y las cuotas que salen de bolsillos excluidos ya aparecen en la proyección",
+        "Las cuotas de una misma deuda y día se agrupan sin separar por cuenta"
+      ]
+    },
     {
       "version": "1.1.85",
       "date": "2026-12-30",

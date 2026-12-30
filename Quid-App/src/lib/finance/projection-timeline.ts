@@ -1,4 +1,6 @@
-import type { ProjectionDay, ProjectionEvent } from "./projection";
+import { eventDelta, type ProjectionDay, type ProjectionEvent } from "./projection";
+
+export { eventDelta };
 
 /**
  * F-67 · Línea de tiempo de la proyección disponible.
@@ -19,11 +21,6 @@ export interface ProjectionTimelineEntry {
 }
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
-
-/** Lo que suma un movimiento al disponible: ingreso +, gasto/transferencia −. */
-export function eventDelta(event: Pick<ProjectionEvent, "type" | "amount">): number {
-  return event.type === "income" ? event.amount : -event.amount;
-}
 
 export function buildProjectionTimeline(
   days: ProjectionDay[]

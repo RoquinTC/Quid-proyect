@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildAccountProjection,
+  buildGlobalProjection,
   buildProjectionBuckets,
   installmentEvents,
+  type ProjectionEvent,
 } from "@/lib/finance/projection";
 
 const today = new Date(2026, 11, 1); // 1 dic 2026
@@ -19,6 +20,14 @@ function accountsFixture() {
         { id: "sub-bills", name: "Facturas", balance: 300_000, excludeFromAvailable: true },
         { id: "sub-fun", name: "Viaje", balance: 200_000, excludeFromAvailable: false },
       ],
+    },
+    {
+      id: "acc-other",
+      name: "Otra cuenta disponible",
+      type: "checking",
+      balance: 0,
+      excludeFromAvailable: false,
+      subAccounts: [],
     },
     {
       id: "acc-save",
@@ -39,13 +48,24 @@ function accountsFixture() {
   ];
 }
 
-describe("F-65 · frascos de la proyección", () => {
+function event(overrides: Partial<ProjectionEvent>): ProjectionEvent {
+  return {
+    date: "2026-12-05",
+    amount: 100_000,
+    type: "expense",
+    description: "Movimiento",
+    ...overrides,
+  };
+}
+
+describe("F-68 · frascos como registro de disponibilidad", () => {
   it("incluye bolsillos y excluye la tarjeta de crédito", () => {
     const buckets = buildProjectionBuckets(accountsFixture());
     expect(buckets.map((b) => b.id)).toEqual([
       "acc:acc-main",
       "sub:sub-bills",
       "sub:sub-fun",
+      "acc:acc-other",
       "acc:acc-save",
     ]);
     const viaje = buckets.find((b) => b.id === "sub:sub-fun")!;
@@ -53,124 +73,254 @@ describe("F-65 · frascos de la proyección", () => {
     expect(viaje.parentName).toBe("Banco Principal");
     expect(buckets.find((b) => b.id === "sub:sub-bills")!.available).toBe(false);
   });
+
+  it("el saldo global inicial es la suma del disponible, no el de una cuenta", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(buckets, [], today, 30);
+    // 1.000.000 (principal) + 200.000 (bolsillo Viaje disponible) + 0 (otra)
+    expect(result.startBalance).toBe(1_200_000);
+    expect(result.endBalance).toBe(1_200_000);
+  });
 });
 
-describe("F-65 · proyección por cuenta y bolsillo", () => {
-  it("el disponible incluye cuentas y bolsillos disponibles, no lo apartado", () => {
+describe("F-68 · regla global: un solo saldo", () => {
+  it("un gasto desde una cuenta disponible baja el saldo global", () => {
     const buckets = buildProjectionBuckets(accountsFixture());
-    const result = buildAccountProjection(buckets, [], today, 30);
-    // 1.000.000 (principal) + 200.000 (bolsillo Viaje disponible)
-    expect(result.available.startBalance).toBe(1_200_000);
-    // 300.000 (bolsillo Facturas) + 2.000.000 (Ahorros)
-    expect(result.apartado.startBalance).toBe(2_300_000);
+    const result = buildGlobalProjection(
+      buckets,
+      [event({ amount: 250_000, accountId: "acc-main" })],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(950_000);
+    expect(result.totalOut).toBe(250_000);
   });
 
-  it("un pago desde un bolsillo apartado no toca el disponible", () => {
+  it("un gasto real desde una cuenta excluida TAMBIÉN baja el saldo global y se ve", () => {
+    // Caso del arriendo que se paga desde Ualá (cuenta marcada como excluida
+    // del disponible): es un gasto real y no puede desaparecer de la proyección.
     const buckets = buildProjectionBuckets(accountsFixture());
-    const events = [
-      {
-        date: "2026-12-05",
-        amount: 100_000,
-        type: "expense",
-        description: "Cuota tarjeta",
-        accountId: "acc-main",
-        subAccountId: "sub-bills",
-      },
-    ];
-    const result = buildAccountProjection(buckets, events, today, 30);
-    expect(result.available.endBalance).toBe(1_200_000);
-    expect(result.available.lowest?.balance).toBe(1_200_000);
-    expect(result.apartado.endBalance).toBe(2_200_000);
-    const bills = result.buckets.find((b) => b.id === "sub:sub-bills")!;
-    expect(bills.lowest?.balance).toBe(200_000);
+    const result = buildGlobalProjection(
+      buckets,
+      [event({ amount: 300_000, description: "Arriendo", accountId: "acc-save" })],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(900_000);
+    const day = result.days.find((d) => d.date === "2026-12-05")!;
+    expect(day.events).toHaveLength(1);
+    expect(day.events[0].description).toBe("Arriendo");
+    expect(day.events[0].delta).toBe(-300_000);
+    expect(day.events[0].bucketName).toBe("Ahorros");
   });
 
-  it("un pago desde una cuenta disponible baja esa cuenta", () => {
+  it("un gasto real desde un bolsillo excluido también baja el saldo global", () => {
     const buckets = buildProjectionBuckets(accountsFixture());
-    const events = [
-      {
-        date: "2026-12-05",
-        amount: 250_000,
-        type: "expense",
-        description: "Cuota préstamo",
-        accountId: "acc-main",
-      },
-    ];
-    const result = buildAccountProjection(buckets, events, today, 30);
-    expect(result.available.endBalance).toBe(950_000);
-    const main = result.buckets.find((b) => b.id === "acc:acc-main")!;
-    expect(main.lowest?.balance).toBe(750_000);
+    const result = buildGlobalProjection(
+      buckets,
+      [event({ amount: 100_000, accountId: "acc-main", subAccountId: "sub-bills" })],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_100_000);
+    expect(result.days[4].events).toHaveLength(1);
   });
 
-  it("una transferencia entre cuentas propias no cambia el disponible total", () => {
+  it("un ingreso real sube el saldo global", () => {
     const buckets = buildProjectionBuckets(accountsFixture());
-    const events = [
-      {
-        date: "2026-12-10",
-        amount: 400_000,
-        type: "transfer",
-        description: "Mover a ahorros",
-        accountId: "acc-main",
-        destinationAccountId: "acc-save",
-      },
-    ];
-    const result = buildAccountProjection(buckets, events, today, 30);
-    // Sale de la principal (disponible) y entra a Ahorros (apartado): el
-    // disponible baja 400.000; lo apartado sube 400.000.
-    expect(result.available.endBalance).toBe(800_000);
-    expect(result.apartado.endBalance).toBe(2_700_000);
-    expect(result.total.endBalance).toBe(3_500_000);
+    const result = buildGlobalProjection(
+      buckets,
+      [event({ type: "income", amount: 500_000, accountId: "acc-main" })],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_700_000);
+    expect(result.totalIn).toBe(500_000);
   });
 
   it("un pago sin cuenta asignada se descuenta del disponible (conservador)", () => {
     const buckets = buildProjectionBuckets(accountsFixture());
-    const events = [
-      { date: "2026-12-03", amount: 150_000, type: "expense", description: "Pago suelto" },
-    ];
-    const result = buildAccountProjection(buckets, events, today, 30);
-    expect(result.available.endBalance).toBe(1_050_000);
-    const unassigned = result.buckets.find((b) => b.kind === "unassigned")!;
-    expect(unassigned.startBalance).toBe(0);
-    expect(unassigned.lowest?.balance).toBe(-150_000);
-    expect(result.available.lowest?.balance).toBe(1_050_000);
+    const result = buildGlobalProjection(
+      buckets,
+      [event({ amount: 150_000, description: "Pago suelto" })],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_050_000);
   });
 
-  it("sobrevivir con el bolsillo: el día queda con el saldo del frasco correcto", () => {
-    const accounts = [
-      {
-        id: "a1",
-        name: "Cuenta",
-        type: "checking",
-        balance: 50_000,
-        excludeFromAvailable: false,
-        subAccounts: [
-          { id: "p1", name: "Base Rappi", balance: 500_000, excludeFromAvailable: true },
-        ],
-      },
-    ];
-    const buckets = buildProjectionBuckets(accounts);
-    const events = [
-      {
-        date: "2026-12-03",
-        amount: 480_000,
-        type: "expense",
-        description: "Cuotas RappiCard",
-        accountId: "a1",
-        subAccountId: "p1",
-      },
-    ];
-    const result = buildAccountProjection(buckets, events, today, 30);
-    expect(result.available.days[2].balance).toBe(50_000);
-    expect(result.apartado.days[2].balance).toBe(20_000);
-    const pocket = result.buckets.find((b) => b.id === "sub:p1")!;
-    expect(pocket.lowest?.balance).toBe(20_000);
-    // El evento lleva el nombre del bolsillo que paga.
-    expect(result.available.days[2].events).toHaveLength(0);
-    expect(result.total.days[2].events[0].bucketName).toBe("Base Rappi");
+  it("una transferencia entre dos cuentas disponibles NO cambia el total y no se muestra", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 400_000,
+          description: "Mover a otra cuenta",
+          accountId: "acc-main",
+          destinationAccountId: "acc-other",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_200_000);
+    expect(result.days.every((day) => day.events.length === 0)).toBe(true);
+  });
+
+  it("una transferencia a una cuenta excluida del disponible se considera gasto", () => {
+    // Caso Banco de Bogotá → Ualá (Ualá marcada como excluida): la plata sale
+    // del disponible y se resta.
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 400_000,
+          description: "Transferencia a Ahorros",
+          accountId: "acc-main",
+          destinationAccountId: "acc-save",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(800_000);
+    const day = result.days.find((d) => d.date === "2026-12-05")!;
+    expect(day.events).toHaveLength(1);
+    expect(day.events[0].type).toBe("transfer");
+    expect(day.events[0].delta).toBe(-400_000);
+  });
+
+  it("una transferencia desde una cuenta excluida hacia una disponible suma al total", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 200_000,
+          description: "Traer de ahorros",
+          accountId: "acc-save",
+          destinationAccountId: "acc-main",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_400_000);
+    const day = result.days.find((d) => d.date === "2026-12-05")!;
+    expect(day.events[0].delta).toBe(200_000);
+  });
+
+  it("un aporte a un bolsillo propio se ignora aunque el bolsillo esté excluido", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 100_000,
+          description: "Moto",
+          accountId: "acc-main",
+          destinationAccountId: "acc-main",
+          destinationSubAccountId: "sub-bills",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_200_000);
+    expect(result.days.every((day) => day.events.length === 0)).toBe(true);
+  });
+
+  it("un aporte a un bolsillo disponible también se ignora", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 100_000,
+          description: "Viaje",
+          accountId: "acc-main",
+          destinationAccountId: "acc-main",
+          destinationSubAccountId: "sub-fun",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_200_000);
+    expect(result.days.every((day) => day.events.length === 0)).toBe(true);
+  });
+
+  it("un aporte a una meta de ahorro se ignora aunque el destino esté excluido", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 50_000,
+          description: "Aporte meta: LLANTAS Moto",
+          accountId: "acc-main",
+          destinationAccountId: "acc-save",
+          savingsGoalId: "goal-1",
+          category: "Ahorros",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_200_000);
+    expect(result.days.every((day) => day.events.length === 0)).toBe(true);
+  });
+
+  it("un traslado a CDT propio se ignora", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 500_000,
+          description: "Traslado a CDT",
+          accountId: "acc-main",
+          destinationAccountId: "acc-save",
+          category: "CDT",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_200_000);
+    expect(result.days.every((day) => day.events.length === 0)).toBe(true);
+  });
+
+  it("una transferencia a un destino desconocido se trata como salida del disponible", () => {
+    const buckets = buildProjectionBuckets(accountsFixture());
+    const result = buildGlobalProjection(
+      buckets,
+      [
+        event({
+          type: "transfer",
+          amount: 100_000,
+          description: "Transferencia rara",
+          accountId: "acc-main",
+          destinationAccountId: "no-existe",
+        }),
+      ],
+      today,
+      30
+    );
+    expect(result.endBalance).toBe(1_100_000);
   });
 });
 
-describe("F-65 · cuotas con cuenta/bolsillo", () => {
+describe("F-68 · cuotas agrupadas por deuda y día", () => {
   const from = new Date(2026, 11, 1);
   const to = new Date(2026, 11, 31);
   const base = {
@@ -206,7 +356,8 @@ describe("F-65 · cuotas con cuenta/bolsillo", () => {
     expect(events[0].accountId).toBe("main");
   });
 
-  it("no agrupa cuotas de la misma tarjeta que salen de bolsillos distintos", () => {
+  it("agrupa cuotas de la misma tarjeta y día aunque salgan de bolsillos distintos", () => {
+    // La proyección es global: no se separa por cuenta/bolsillo.
     const events = installmentEvents(
       [
         { ...base, id: "a", accountId: "bold", subAccountId: "facturas" },
@@ -216,8 +367,8 @@ describe("F-65 · cuotas con cuenta/bolsillo", () => {
       from,
       to
     );
-    expect(events).toHaveLength(2);
-    const facturas = events.find((e) => e.subAccountId === "facturas")!;
-    expect(facturas.amount).toBe(200_000);
+    expect(events).toHaveLength(1);
+    expect(events[0].amount).toBe(300_000);
+    expect(events[0].description).toContain("RappiCard");
   });
 });

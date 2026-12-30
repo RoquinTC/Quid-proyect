@@ -112,21 +112,43 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
 
 ---
 
-## 8b. La proyección del saldo (F-41, F-65, F-67)
+## 8b. La proyección del saldo (F-41, F-67, F-68)
 
 - **Vista (F-67)**: un solo número —**Disponible hoy**— y una línea de tiempo
   con un renglón por día con movimiento. Cada renglón agrupa los eventos de ese
   día, muestra el **neto** (`+ entra` / `− sale`) y el acumulado
   **“Quedas en $X”**. El titular es “No queda en negativo en los próximos N
   días” o, si hay déficit, la fecha del **primer día en negativo**. Se
-  acabaron los KPIs repetidos, el desglose por cuenta y los mínimos por
-  cuenta.
-- La vista consume **solo `startBalance` y `days`**, que son el bloque
-  **disponible** (cuentas y bolsillos no apartados, mismo criterio que
-  `balanceBreakdown`; las tarjetas de crédito nunca son dinero). Los
-  movimientos de cuentas o bolsillos **apartados** no tocan este total: se
-  calculan en `apartado`/`total`/`buckets`, pero la vista simple no los pinta.
-  La nota al pie lo aclara.
+  acabaron los KPIs repetidos, el desglose por cuenta, los mínimos por
+  cuenta y los bloques “apartado/total”.
+- **Un solo saldo global (F-68)**: la proyección parte de la suma de todo el
+  **dinero disponible** en todas las cuentas y bolsillos no bloqueados (mismo
+  criterio que `balanceBreakdown`; las tarjetas de crédito nunca son dinero).
+  No se proyecta cuenta por cuenta. La API devuelve un único
+  `startBalance`/`endBalance`/`days`; ya no expone `apartado`, `total` ni
+  `buckets`.
+- **Qué mueve el saldo global**:
+  - **Ingreso real** (entra plata de afuera): suma.
+  - **Gasto real** (sale plata hacia afuera): resta, se pague desde la cuenta o
+    bolsillo que sea —incluida una cuenta marcada como excluida del disponible.
+    Por eso el arriendo pagado desde una cuenta excluida y las cuotas que salen
+    de bolsillos excluidos **sí aparecen** en la línea de tiempo.
+  - **Transferencia entre cuentas propias disponibles**: no cambia el total y
+    no se muestra.
+  - **Excepción**: una transferencia que termina en una cuenta o bolsillo
+    marcado como **“excluir de disponible”** saca esa plata del disponible y se
+    considera **gasto** (caso Banco de Bogotá → Ualá). En sentido contrario,
+    una transferencia desde una cuenta excluida hacia una disponible entra al
+    disponible y **suma**.
+  - **Aporte a un bolsillo propio, aporte a una meta de ahorro o traslado a un
+    CDT propio**: se ignora en el total aunque el destino esté marcado como
+    excluido. Se reconocen por `destinationSubAccountId`, `savingsGoalId`,
+    categoría (`Ahorros`, `CDT`, `Inversión`) y descripción (`Aporte meta`,
+    `CDT`).
+- Los movimientos con efecto cero (transferencias internas) se excluyen de los
+  días de la proyección. Un pago **sin cuenta asignada** se descuenta del
+  disponible (conservador); una transferencia con destino desconocido se trata
+  como salida del disponible.
 - **Horizonte**: 30, 60 o 90 días. La API filtra por **día de negocio** dentro
   de `[hoy, hoy + days − 1]` y devuelve `horizonDays`; la vista ignora
   respuestas viejas (`requestIdRef`) y pide `cache: "no-store"` para que un
@@ -137,14 +159,13 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
   se lee en hora de Bogotá. La ventana de consulta usa ±1 día de margen y el
   filtro real se hace por clave de día; las cuotas normalizan su
   `nextPaymentDate` con el mismo criterio.
-- Cada pago se descuenta de la **cuenta o bolsillo que tiene asignado** (cuota
-  de deuda → cuenta de la cuota o de la deuda; pago recurrente → su cuenta; en
-  transferencias sale del origen y entra al destino). Un pago **sin cuenta
-  asignada** se descuenta del disponible (conservador).
-- El motor sigue siendo `lib/finance/projection.ts` (`buildProjectionBuckets`
-  + `buildAccountProjection`); la línea de tiempo se arma con funciones puras
-  en `lib/finance/projection-timeline.ts` (`buildProjectionTimeline`,
-  `firstNegativeDay`, `eventDelta`) y está probada.
+- El motor es `lib/finance/projection.ts` (`buildProjectionBuckets` +
+  `buildGlobalProjection`); la línea de tiempo se arma con funciones puras en
+  `lib/finance/projection-timeline.ts` (`buildProjectionTimeline`,
+  `firstNegativeDay`, `eventDelta`) y está probada. Cada evento guarda su
+  `delta` real; la UI colorea según el signo de `delta`, no según el `type`.
+- Las cuotas de una misma deuda y día se agrupan en una sola línea **aunque se
+  paguen desde cuentas o bolsillos distintos**: la proyección es global.
 - No se inventan ingresos futuros: solo entran los pagos programados que ya
   existen.
 - Si una cuota vieja quedó guardada con `installmentAmount = 0` (por ejemplo,

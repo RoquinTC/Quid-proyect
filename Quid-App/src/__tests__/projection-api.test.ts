@@ -296,3 +296,166 @@ describe("F-67 · borrar una serie no borra un duplicado del mismo día", () => 
     expect(status[later.id]).toBe("cancelled");
   });
 });
+
+describe("F-68 · proyección global: transferencias internas y gastos reales", () => {
+  it("cuenta la transferencia a una cuenta excluida y el gasto real desde esa cuenta; ignora bolsillo, meta y transferencia interna", async () => {
+    const excluded = await db.account.create({
+      data: {
+        userId,
+        name: "Cuenta excluida prueba",
+        type: "digital_wallet",
+        balance: 500_000,
+        excludeFromAvailable: true,
+      },
+    });
+    const pocket = await db.subAccount.create({
+      data: {
+        accountId: mainAccountId,
+        name: "Bolsillo interno prueba",
+        type: "pocket",
+        balance: 0,
+        excludeFromAvailable: true,
+      },
+    });
+    const goal = await db.savingsGoal.create({
+      data: {
+        userId,
+        name: "Meta prueba F-68",
+        targetAmount: 1_000_000,
+        currentAmount: 0,
+      },
+    });
+
+    const target = addLocalDays(new Date(), 3);
+    target.setHours(12, 0, 0, 0);
+    const targetKey = toDateKey(target);
+    const seriesIds = [
+      "test-f68-arriendo",
+      "test-f68-renta",
+      "test-f68-bolsillo",
+      "test-f68-meta",
+      "test-f68-interna",
+      "test-f68-ingreso",
+    ];
+
+    const base = {
+      userId,
+      scheduledDate: target,
+      frequency: "monthly",
+      status: "pending",
+      isRecurring: false,
+    } as const;
+
+    try {
+      await db.recurringPayment.createMany({
+        data: [
+          {
+            ...base,
+            description: "Arriendo prueba F-68",
+            amount: 625_000,
+            type: "transfer",
+            accountId: mainAccountId,
+            destinationAccountId: excluded.id,
+            seriesId: seriesIds[0],
+          },
+          {
+            ...base,
+            description: "Arriendo desde apartada F-68",
+            amount: 1_200_000,
+            type: "expense",
+            accountId: excluded.id,
+            seriesId: seriesIds[1],
+          },
+          {
+            ...base,
+            description: "Moto bolsillo prueba F-68",
+            amount: 50_000,
+            type: "transfer",
+            accountId: mainAccountId,
+            destinationAccountId: mainAccountId,
+            destinationSubAccountId: pocket.id,
+            seriesId: seriesIds[2],
+          },
+          {
+            ...base,
+            description: "Aporte meta prueba F-68",
+            amount: 5_339,
+            type: "transfer",
+            accountId: mainAccountId,
+            destinationAccountId: excluded.id,
+            savingsGoalId: goal.id,
+            category: "Ahorros",
+            seriesId: seriesIds[3],
+          },
+          {
+            ...base,
+            description: "Transferencia interna prueba F-68",
+            amount: 10_000,
+            type: "transfer",
+            accountId: mainAccountId,
+            destinationAccountId: chosenAccountId,
+            seriesId: seriesIds[4],
+          },
+          {
+            ...base,
+            description: "Ingreso prueba F-68",
+            amount: 1_000_000,
+            type: "income",
+            accountId: chosenAccountId,
+            seriesId: seriesIds[5],
+          },
+        ],
+      });
+
+      const response = await getProjection(
+        new NextRequest("http://localhost/api/finance/projection?days=60")
+      );
+      expect(response.status).toBe(200);
+      const projection = await response.json();
+
+      // Saldo global inicial: solo lo disponible (100.000 + 1.000.000).
+      expect(projection.startBalance).toBe(1_100_000);
+      expect(projection.apartado).toBeUndefined();
+      expect(projection.buckets).toBeUndefined();
+
+      const day = projection.days.find(
+        (item: { date: string }) => item.date === targetKey
+      );
+      expect(day).toBeTruthy();
+
+      const byDescription = new Map(
+        day.events.map((item: { description: string; delta: number }) => [
+          item.description,
+          item.delta,
+        ])
+      );
+      // Transferencia a cuenta excluida: sale del disponible → gasto.
+      expect(byDescription.get("Arriendo prueba F-68")).toBe(-625_000);
+      // Gasto real pagado desde la cuenta excluida: visible y resta.
+      expect(byDescription.get("Arriendo desde apartada F-68")).toBe(-1_200_000);
+      // Ingreso real: suma.
+      expect(byDescription.get("Ingreso prueba F-68")).toBe(1_000_000);
+
+      // Aporte a bolsillo, aporte a meta y transferencia entre cuentas
+      // disponibles: se ignoran en el total y no se muestran.
+      expect(byDescription.has("Moto bolsillo prueba F-68")).toBe(false);
+      expect(byDescription.has("Aporte meta prueba F-68")).toBe(false);
+      expect(byDescription.has("Transferencia interna prueba F-68")).toBe(false);
+
+      const allDescriptions = projection.days.flatMap(
+        (item: { events: Array<{ description: string }> }) =>
+          item.events.map((event) => event.description)
+      );
+      expect(allDescriptions).not.toContain("Moto bolsillo prueba F-68");
+      expect(allDescriptions).not.toContain("Aporte meta prueba F-68");
+      expect(allDescriptions).not.toContain("Transferencia interna prueba F-68");
+    } finally {
+      await db.recurringPayment.deleteMany({
+        where: { seriesId: { in: seriesIds } },
+      });
+      await db.savingsGoal.deleteMany({ where: { id: goal.id } });
+      await db.subAccount.deleteMany({ where: { id: pocket.id } });
+      await db.account.deleteMany({ where: { id: excluded.id } });
+    }
+  });
+});

@@ -4,8 +4,8 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { toNumber } from "@/lib/decimal-serializer";
 import {
-  buildAccountProjection,
   buildProjectionBuckets,
+  buildGlobalProjection,
   fromDateKey,
   installmentEvents,
   toBusinessDateKey,
@@ -20,10 +20,14 @@ import {
  * No inventa ingresos futuros: si la nómina está registrada como recurrente,
  * entra; si no, no aparece.
  *
- * F-65 · La proyección es por cuenta y bolsillo: cada pago sale de la cuenta o
- * bolsillo que tiene asignado, y el dinero de los bolsillos disponibles entra
- * en el total. Antes se sumaban solo las cuentas principales y se restaba todo
- * de ahí, como si todo se pagara desde la cuenta principal.
+ * F-68 · La proyección es un solo saldo global (dinero disponible de todas las
+ * cuentas y bolsillos no bloqueados). No se proyecta cuenta por cuenta:
+ * - Ingresos reales suman y gastos reales restan, se paguen desde donde sea.
+ * - Transferencias entre cuentas propias, aportes a bolsillos/metas o CDT se
+ *   ignoran en el total.
+ * - Excepción: si la transferencia termina en una cuenta/bolsillo marcado como
+ *   "excluir de disponible", se trata como gasto (sale del disponible); si sale
+ *   de uno excluido hacia uno disponible, entra al disponible.
  *
  * Es una proyección, no una promesa: se recalcula con cada consulta.
  */
@@ -94,6 +98,8 @@ export async function GET(req: NextRequest) {
         subAccountId: true,
         destinationAccountId: true,
         destinationSubAccountId: true,
+        savingsGoalId: true,
+        category: true,
       },
       orderBy: { scheduledDate: "asc" },
     });
@@ -108,6 +114,8 @@ export async function GET(req: NextRequest) {
         subAccountId: payment.subAccountId,
         destinationAccountId: payment.destinationAccountId,
         destinationSubAccountId: payment.destinationSubAccountId,
+        savingsGoalId: payment.savingsGoalId,
+        category: payment.category,
       }))
       // El día de negocio debe caer dentro de los `days` pedidos.
       .filter((event) => event.date >= fromKey && event.date <= lastKey);
@@ -211,37 +219,18 @@ export async function GET(req: NextRequest) {
 
     events.push(...debtEvents, ...cardEvents);
 
-    const projection = buildAccountProjection(buckets, events, from, days);
+    const projection = buildGlobalProjection(buckets, events, from, days);
 
     return NextResponse.json({
-      // Resumen principal: dinero DISPONIBLE (cuentas y bolsillos disponibles).
-      startBalance: projection.available.startBalance,
-      endBalance: projection.available.endBalance,
-      lowest: projection.available.lowest,
-      daysInRed: projection.available.daysInRed,
-      totalIn: projection.available.totalIn,
-      totalOut: projection.available.totalOut,
-      days: projection.available.days,
-      // F-65 · lo apartado y el total, cada uno con sus propios pagos.
-      apartado: {
-        startBalance: projection.apartado.startBalance,
-        endBalance: projection.apartado.endBalance,
-        lowest: projection.apartado.lowest,
-        daysInRed: projection.apartado.daysInRed,
-        totalIn: projection.apartado.totalIn,
-        totalOut: projection.apartado.totalOut,
-        days: projection.apartado.days,
-      },
-      total: {
-        startBalance: projection.total.startBalance,
-        endBalance: projection.total.endBalance,
-        lowest: projection.total.lowest,
-        daysInRed: projection.total.daysInRed,
-        days: projection.total.days,
-      },
-      buckets: projection.buckets,
-      accountsConsidered: buckets.filter((bucket) => bucket.available).length,
-      apartadoBuckets: buckets.filter((bucket) => !bucket.available).length,
+      // F-68 · Un solo saldo global: dinero DISPONIBLE de cuentas y bolsillos
+      // no bloqueados. Sin bloques por cuenta ni "apartado".
+      startBalance: projection.startBalance,
+      endBalance: projection.endBalance,
+      lowest: projection.lowest,
+      daysInRed: projection.daysInRed,
+      totalIn: projection.totalIn,
+      totalOut: projection.totalOut,
+      days: projection.days,
       paymentsInWindow: payments.length,
       installmentsInWindow: debtEvents.length,
       cardPaymentsInWindow: cardEvents.length,
