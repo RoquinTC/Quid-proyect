@@ -694,6 +694,7 @@ export function DebtDetail() {
     balance: number | null;
     difference: number | null;
     purchases: string[];
+    installments: Installment[];
   }> = {};
 
   for (const inst of paymentInsightInstallments) {
@@ -707,10 +708,12 @@ export function DebtDetail() {
         balance,
         difference: null,
         purchases: [],
+        installments: [],
       };
     }
     paymentSummary[key].amount += getEffectiveInstallmentCapital(inst);
     paymentSummary[key].purchases.push(inst.description);
+    paymentSummary[key].installments.push(inst);
   }
 
   for (const group of Object.values(paymentSummary)) {
@@ -870,6 +873,9 @@ export function DebtDetail() {
                 const hasLinkedBalance = group.balance !== null;
                 const isShort = hasLinkedBalance && (group.difference ?? 0) < 0;
                 const difference = group.difference ?? 0;
+                const missingAccount = group.installments.find(
+                  (inst) => !inst.accountId
+                );
                 const sourceLabel = group.subAccountName
                   ? `${group.accountName} · ${group.subAccountName}`
                   : group.accountName;
@@ -915,6 +921,16 @@ export function DebtDetail() {
                             ? group.purchases[0]
                             : `${group.purchases.length} compras: ${group.purchases.slice(0, 2).join(", ")}${group.purchases.length > 2 ? "..." : ""}`}
                         </p>
+                        {missingAccount && (
+                          <button
+                            type="button"
+                            onClick={() => handleEditInstallment(missingAccount)}
+                            className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+                          >
+                            <Pencil className="size-3" />
+                            Asignar cuenta
+                          </button>
+                        )}
                       </div>
                       <div className={isShort ? "text-rose-500" : "text-emerald-500"}>
                         {isShort ? <AlertTriangle className="size-5" /> : <CheckCircle2 className="size-5" />}
@@ -925,7 +941,9 @@ export function DebtDetail() {
               })}
               {paymentSummaryGroups.some(([, group]) => group.balance === null) && (
                 <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                  Hay compras sin cuenta origen enlazada. No se puede calcular disponibilidad para esas cuotas.
+                  Hay compras sin cuenta origen enlazada. No se puede calcular
+                  disponibilidad para esas cuotas. Usa «Asignar cuenta» para
+                  corregirlo.
                 </p>
               )}
             </div>

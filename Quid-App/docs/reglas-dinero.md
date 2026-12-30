@@ -112,7 +112,7 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
 
 ---
 
-## 8b. La proyección del saldo (F-41, F-67, F-68)
+## 8b. La proyección del saldo (F-41, F-67, F-68, F-69)
 
 - **Vista (F-67)**: un solo número —**Disponible hoy**— y una línea de tiempo
   con un renglón por día con movimiento. Cada renglón agrupa los eventos de ese
@@ -176,7 +176,10 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
   `/api/debts/[id]/installments` sí guarda `accountId`/`subAccountId`; el
   formulario se reforzó para leer el valor visible del `<select>` (ref + DOM)
   al enviar, además del estado de React. Una compra ya creada con
-  `accountId = null` no se corrige sola: hay que editarla y elegir la cuenta.
+  `accountId = null` no se corrige sola: el detalle de la deuda muestra una
+  acción **«Asignar cuenta»** en el aviso de cuotas sin origen y abre la
+  edición de esa compra; al guardar, la proyección usa la cuenta elegida. La
+  compra nueva sí nace con la cuenta visible del formulario.
 - **Duplicados de pendientes (F-67)**: al confirmar una ocurrencia, la
   siguiente solo se crea si no hay ya una pendiente en el **mismo día de
   negocio** dentro de la misma serie o grupo de nómina
@@ -185,6 +188,28 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
   cancelan fechas **posteriores** por clave de día, así que un duplicado real
   del mismo día no se borra junto con la elegida. El formulario impide dos
   quincenas en el mismo día.
+- **Una ocurrencia por gasto recurrente y fecha (F-69)**:
+  - En la proyección, las ocurrencias se deduplican por **identidad del
+    movimiento**: día de negocio, tipo, monto, descripción normalizada,
+    frecuencia, cuentas/bolsillo y deuda/meta/nómina. La **categoría y el
+    `seriesId` no** forman parte de la clave, porque un reintento del alta pudo
+    dejar dos series idénticas con distinta categoría. Las dos series suman una
+    sola vez en el saldo global.
+  - Los pagos **únicos** (`one_time`) no se deduplican entre sí: dos compras
+    idénticas el mismo día pueden ser reales.
+  - `POST /api/recurring` rechaza/retorna la ocurrencia existente
+    (`deduplicated: true`, HTTP 200) si ya hay una pendiente recurrente con la
+    misma identidad; no crea una segunda serie. El formulario avisa con un
+    toast que el pago ya estaba programado.
+  - El formulario de recurrente **permite guardar sin categoría** y lo indica
+    (“Categoría (opcional)”). Los campos obligatorios y los errores de la API
+    se muestran en un aviso dentro del diálogo; ante un error el diálogo no se
+    cierra. Al guardar muestra un toast con la fecha programada, aunque la
+    ocurrencia caiga en un mes futuro que la lista del mes en curso no pinta.
+  - El resumen de costo del formulario usa
+    `lib/finance/recurring-preview.ts`: un pago **único** muestra “Costo de la
+    operación” (su monto, no ×12); un **anual** muestra su monto anual; un
+    mensual estima ×12.
 
 ## 8c. Ingresos y gastos del período (F-66)
 

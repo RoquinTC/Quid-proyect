@@ -6,6 +6,7 @@ import { toNumber } from "@/lib/decimal-serializer";
 import {
   buildProjectionBuckets,
   buildGlobalProjection,
+  dedupeRecurringOccurrences,
   fromDateKey,
   installmentEvents,
   toBusinessDateKey,
@@ -100,14 +101,28 @@ export async function GET(req: NextRequest) {
         destinationSubAccountId: true,
         savingsGoalId: true,
         category: true,
+        debtId: true,
+        frequency: true,
+        payrollGroupId: true,
       },
       orderBy: { scheduledDate: "asc" },
     });
 
-    const events: ProjectionEvent[] = payments
+    // F-69 · Una sola ocurrencia por gasto/día. Si un reintento del formulario
+    // dejó dos series idénticas (mismo día, monto, descripción y cuentas), o
+    // si una confirmación generó dos veces la siguiente fecha, se cuenta una.
+    // La categoría y el seriesId no hacen parte de la identidad del gasto.
+    const uniquePayments = dedupeRecurringOccurrences(
+      payments.map((payment) => ({
+        ...payment,
+        amount: toNumber(payment.amount),
+      }))
+    );
+
+    const events: ProjectionEvent[] = uniquePayments
       .map((payment) => ({
         date: toBusinessDateKey(payment.scheduledDate),
-        amount: toNumber(payment.amount),
+        amount: payment.amount,
         type: payment.type,
         description: payment.description,
         accountId: payment.accountId,
@@ -231,7 +246,7 @@ export async function GET(req: NextRequest) {
       totalIn: projection.totalIn,
       totalOut: projection.totalOut,
       days: projection.days,
-      paymentsInWindow: payments.length,
+      paymentsInWindow: uniquePayments.length,
       installmentsInWindow: debtEvents.length,
       cardPaymentsInWindow: cardEvents.length,
       horizonDays: days,

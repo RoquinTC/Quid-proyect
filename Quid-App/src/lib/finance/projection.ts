@@ -477,3 +477,78 @@ export function buildGlobalProjection(
 
   return buildProjection(startBalance, effective, today, days);
 }
+
+/**
+ * F-69 · Identidad de una ocurrencia recurrente para no contarla dos veces.
+ *
+ * Un mismo gasto pudo quedar como dos series distintas si el usuario reintentó
+ * la creación (por ejemplo, porque la primera ocurrencia no era visible en la
+ * lista del mes). Para el saldo global es el mismo movimiento: mismo día de
+ * negocio, tipo, monto, descripción, frecuencia y cuentas. La categoría y el
+ * `seriesId` NO forman parte de la clave: justamente esas dos filas pueden
+ * diferir en categoría/serie y seguir siendo el mismo gasto.
+ *
+ * Los gastos únicos (`one_time`) y las frecuencias distintas sí se mantienen
+ * separados: un pago único del mismo día no se come una ocurrencia mensual.
+ */
+export type RecurringOccurrenceLike = {
+  description: string;
+  amount: number;
+  type: string;
+  scheduledDate: Date | string;
+  frequency?: string | null;
+  accountId?: string | null;
+  subAccountId?: string | null;
+  destinationAccountId?: string | null;
+  destinationSubAccountId?: string | null;
+  debtId?: string | null;
+  savingsGoalId?: string | null;
+  payrollGroupId?: string | null;
+};
+
+function normalizeOccurrenceText(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("es-CO");
+}
+
+export function recurringOccurrenceKey(row: RecurringOccurrenceLike): string {
+  const amount = Number.isFinite(row.amount) ? row.amount.toFixed(2) : "0.00";
+  return [
+    toBusinessDateKey(row.scheduledDate),
+    row.type,
+    amount,
+    normalizeOccurrenceText(row.description),
+    row.frequency ?? "",
+    row.accountId ?? "",
+    row.subAccountId ?? "",
+    row.destinationAccountId ?? "",
+    row.destinationSubAccountId ?? "",
+    row.debtId ?? "",
+    row.savingsGoalId ?? "",
+    row.payrollGroupId ?? "",
+  ].join("|");
+}
+
+/**
+ * Deja exactamente una ocurrencia por identidad. Conserva la primera fila
+ * (la de menor `scheduledDate`/orden de consulta) para que la UI y la
+ * proyección muestren lo mismo.
+ */
+export function dedupeRecurringOccurrences<T extends RecurringOccurrenceLike>(
+  rows: T[]
+): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const row of rows) {
+    // Un pago único no es una ocurrencia recurrente: dos compras idénticas el
+    // mismo día pueden ser reales y no se deben fusionar.
+    if (row.frequency === "one_time") {
+      unique.push(row);
+      continue;
+    }
+    const key = recurringOccurrenceKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(row);
+  }
+  return unique;
+}

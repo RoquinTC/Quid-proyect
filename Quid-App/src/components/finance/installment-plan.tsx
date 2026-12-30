@@ -687,7 +687,11 @@ export function InstallmentPlan({
                     className="overflow-hidden ml-2 mt-1"
                   >
                     {accountGroups.map(([groupKey, group]) => {
-                      const isGroupExpanded = expandedGroups[`${cycle.cycleKey}-${groupKey}`] ?? false;
+                      // F-69 · Un grupo "Sin cuenta" se abre por defecto para
+                      // que la compra y su lápiz de edición estén a la vista.
+                      const isGroupExpanded =
+                        expandedGroups[`${cycle.cycleKey}-${groupKey}`] ??
+                        group.accountId === null;
                       const groupTotal = group.installments.reduce((sum, i) => sum + getEffectiveInstallmentCapital(i), 0);
 
                       return (

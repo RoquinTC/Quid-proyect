@@ -688,3 +688,35 @@ lugar. Tests: `finance-projection-buckets.test.ts` (10).
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).
+
+**F-69 · cuatro bugs de proyección, recurrentes y cuotas (hecho 2026-12-30)**:
+- **Gasto recurrente duplicado**: la proyección deduplica ocurrencias por
+  identidad del movimiento —día de negocio, tipo, monto, descripción
+  normalizada, frecuencia, cuentas/bolsillo, deuda/meta/nómina—; la categoría y
+  el `seriesId` **no** entran en la clave (un reintento del alta dejaba dos
+  series con distinta categoría). Los `one_time` no se deduplican entre sí.
+  `POST /api/recurring` devuelve la ocurrencia existente
+  (`deduplicated: true`) si ya hay una pendiente recurrente idéntica y no crea
+  otra serie. El caso 1.500.000 − 800.000 − 400.000 = 300.000 está probado en
+  `projection-api.test.ts` y en el motor (`projection.test.ts`).
+- **Formulario de recurrente sin categoría**: la categoría es opcional y el
+  formulario lo dice; antes el alta sí se guardaba, pero la lista del mes en
+  curso no mostraba una ocurrencia de un mes futuro y no había aviso, así que
+  se reintentaba. Ahora muestra toast con la fecha programada, banner de error
+  si falta un dato o falla la API (el diálogo no se cierra), y toast
+  “ya estaba programado; no se duplicó” ante un reintento.
+- **Compra en cuotas sin cuenta**: el detalle de deuda muestra **«Asignar
+  cuenta»** en el aviso de cuotas sin origen y abre la edición de esa compra;
+  el grupo “Sin cuenta” de ciclos se expande por defecto. El `PUT
+  /api/installments/[id]` persiste `accountId` (probado). El alta nueva también
+  guarda la cuenta (prueba F-67 + verificación UI).
+- **Costo anual del pago único**: se creó `lib/finance/recurring-preview.ts`
+  (`recurringPreviewCost`): `one_time` muestra “Costo de la operación” con su
+  monto; `yearly` muestra “Costo anual” (sin ×12); `monthly` estima ×12.
+  `finance-recurring-preview.test.ts` lo cubre.
+- Archivos tocados: `lib/finance/projection.ts`,
+  `lib/finance/recurring-preview.ts`, `api/finance/projection/route.ts`,
+  `api/recurring/route.ts`, `components/finance/recurring-form.tsx`,
+  `components/finance/debt-detail.tsx`,
+  `components/finance/installment-plan.tsx`, tests y docs.
+  **940 pruebas en 65 archivos.**

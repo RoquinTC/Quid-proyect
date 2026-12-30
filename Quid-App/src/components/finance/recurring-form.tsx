@@ -36,8 +36,11 @@ import {
   ArrowLeftRight,
   TrendingUp,
   PiggyBank,
+  AlertTriangle,
 } from "lucide-react";
+import { toast } from "sonner";
 import { SubCategorySelector } from "./subcategory-selector";
+import { recurringPreviewCost } from "@/lib/finance/recurring-preview";
 import type { CategoryData, Account, SubAccount, Debt } from "@/lib/types";
 
 const frequencyOptions = [
@@ -138,6 +141,7 @@ export function RecurringForm({
   const [subCategory, setSubCategory] = useState("");
   const [notes, setNotes] = useState("");
   const [isRecurring, setIsRecurring] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
@@ -180,6 +184,7 @@ export function RecurringForm({
   // Populate form when editing
   useEffect(() => {
     if (editingPayment && open) {
+      setErrorMsg(null);
       setDescription(editingPayment.description);
       setPaymentType((editingPayment.type as "expense" | "transfer" | "income") || "expense");
       setFrequency(editingPayment.frequency);
@@ -240,6 +245,7 @@ export function RecurringForm({
   // (p. ej. "one_time" cuando viene de "Pago"). Al editar no se toca.
   useEffect(() => {
     if (open && !editingPayment) {
+      setErrorMsg(null);
       const initialFrequency = defaultFrequency || "monthly";
       setFrequency(initialFrequency);
       // Un pago único necesita fecha de vencimiento; se precarga hoy para que
@@ -298,6 +304,7 @@ export function RecurringForm({
     setSubCategory("");
     setNotes("");
     setIsRecurring(true);
+    setErrorMsg(null);
   };
 
   // Preview calculations — computed based on frequency
@@ -312,7 +319,7 @@ export function RecurringForm({
   };
 
   const parsedAmount = getMonthlyTotal();
-  const annualCost = parsedAmount * 12;
+  const previewCost = recurringPreviewCost(frequency, parsedAmount);
 
   const nextPaymentDate = useMemo(() => {
     if (!scheduledDate) return null;
@@ -450,28 +457,85 @@ export function RecurringForm({
   };
 
   const handleSubmit = async () => {
-    // Validation
-    if (!description) return;
+    if (loading) return;
+    setErrorMsg(null);
+
+    // F-69 · La categoría es opcional, pero los campos que sí son necesarios
+    // se avisan en pantalla. Antes el botón o un `return` silencioso cerraban
+    // el formulario sin decir qué faltaba.
+    const fail = (message: string) => {
+      setErrorMsg(message);
+    };
+
+    if (!description.trim()) return fail("Escribe una descripción para el pago.");
     if (frequency === "biweekly") {
-      if (!biweeklyAmount1 || parseFloat(biweeklyAmount1) <= 0) return;
-      if (!biweeklyAmount2 || parseFloat(biweeklyAmount2) <= 0) return;
+      if (!biweeklyAmount1 || parseFloat(biweeklyAmount1) <= 0) {
+        return fail("Indica el monto de la primera quincena.");
+      }
+      if (!biweeklyAmount2 || parseFloat(biweeklyAmount2) <= 0) {
+        return fail("Indica el monto de la segunda quincena.");
+      }
       // Dos quincenas en el mismo día crearían dos pendientes iguales.
-      if (sameBiweeklyDay) return;
+      if (sameBiweeklyDay) {
+        return fail("Las dos quincenas deben ser en días distintos.");
+      }
     } else if (frequency === "weekly") {
-      if (!weeklyAmount || parseFloat(weeklyAmount) <= 0) return;
+      if (!weeklyAmount || parseFloat(weeklyAmount) <= 0) {
+        return fail("Indica el monto semanal.");
+      }
     } else {
-      if (!amount || parseFloat(amount) <= 0 || !scheduledDate) return;
+      if (!amount || parseFloat(amount) <= 0) {
+        return fail("Indica un monto mayor a cero.");
+      }
+      if (!scheduledDate) return fail("Elige la fecha del pago.");
     }
-    if (paymentType === "transfer" && (!sourceAccountId || !destinationAccountId)) return;
-    if (paymentType === "transfer" && isSameTransferTarget) return;
-    if (paymentType === "income" && !sourceAccountId) return;
+    if (paymentType === "transfer" && (!sourceAccountId || !destinationAccountId)) {
+      return fail("Elige la cuenta origen y la cuenta destino.");
+    }
+    if (paymentType === "transfer" && isSameTransferTarget) {
+      return fail("El origen y el destino no pueden ser el mismo lugar.");
+    }
+    if (paymentType === "income" && !sourceAccountId) {
+      return fail("Elige la cuenta de recepción.");
+    }
+    if (useCustomCategory && paymentType !== "transfer" && !customCategory.trim()) {
+      return fail(
+        "Escribe el nombre de la categoría personalizada o vuelve a la lista."
+      );
+    }
 
     setLoading(true);
     try {
+      const deduplicated: boolean[] = [];
+      const saveNew = async (payload: ReturnType<typeof buildPayload>) => {
+        const result = await apiFetch<{ deduplicated?: boolean }>(
+          "/api/recurring",
+          {
+            method: "POST",
+            body: JSON.stringify(payload),
+          }
+        );
+        deduplicated.push(Boolean(result?.deduplicated));
+      };
+      const updateExisting = async (
+        id: string,
+        payload: ReturnType<typeof buildPayload>
+      ) => {
+        await apiFetch(`/api/recurring/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      };
+
       // F-43 · Guardar la categoría nueva para que quede seleccionable a futuro.
       if (useCustomCategory && paymentType !== "transfer") {
-        await ensureCategory(paymentType === "income" ? "income" : "expense", customCategory);
+        await ensureCategory(
+          paymentType === "income" ? "income" : "expense",
+          customCategory.trim()
+        );
       }
+
+      let successMessage = "";
 
       if (frequency === "biweekly") {
         // Create two separate recurring payment records
@@ -482,50 +546,47 @@ export function RecurringForm({
 
         if (isEditing && editingPayment) {
           // For editing biweekly, update the current record and let user handle the other
-          await apiFetch(`/api/recurring/${editingPayment.id}`, {
-            method: "PUT",
-            body: JSON.stringify(payload1),
-          });
+          await updateExisting(editingPayment.id, payload1);
+          successMessage = "Cambios guardados.";
         } else {
-          await apiFetch("/api/recurring", {
-            method: "POST",
-            body: JSON.stringify(payload1),
-          });
-          await apiFetch("/api/recurring", {
-            method: "POST",
-            body: JSON.stringify(payload2),
-          });
+          await saveNew(payload1);
+          await saveNew(payload2);
+          successMessage = `Pagos quincenales programados: ${formatDate(date1)} y ${formatDate(date2)}.`;
         }
       } else if (frequency === "weekly") {
         const date = computeNextWeekday(weeklyDayOfWeek);
         const payload = buildPayload(parseFloat(weeklyAmount), date);
 
         if (isEditing && editingPayment) {
-          await apiFetch(`/api/recurring/${editingPayment.id}`, {
-            method: "PUT",
-            body: JSON.stringify(payload),
-          });
+          await updateExisting(editingPayment.id, payload);
+          successMessage = "Cambios guardados.";
         } else {
-          await apiFetch("/api/recurring", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
+          await saveNew(payload);
+          successMessage = `Pago semanal programado para el ${formatDate(date)}.`;
         }
       } else {
         // Monthly / Yearly / One-time
         const payload = buildPayload(parseFloat(amount), scheduledDate);
 
         if (isEditing && editingPayment) {
-          await apiFetch(`/api/recurring/${editingPayment.id}`, {
-            method: "PUT",
-            body: JSON.stringify(payload),
-          });
+          await updateExisting(editingPayment.id, payload);
+          successMessage = "Cambios guardados.";
         } else {
-          await apiFetch("/api/recurring", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
+          await saveNew(payload);
+          successMessage =
+            frequency === "one_time"
+              ? `Pago único programado para el ${formatDate(scheduledDate)}.`
+              : `Pago recurrente programado para el ${formatDate(scheduledDate)}.`;
         }
+      }
+
+      // La ocurrencia pudo quedar en un mes futuro y no aparecer en la lista
+      // del mes en curso: el aviso confirma que sí se guardó. Si el servidor
+      // detectó que ya existía una idéntica, lo dice en vez de duplicar.
+      if (deduplicated.some(Boolean)) {
+        toast.info("Ese pago ya estaba programado para esa fecha; no se duplicó.");
+      } else {
+        toast.success(successMessage);
       }
 
       onSuccess?.();
@@ -533,6 +594,11 @@ export function RecurringForm({
       resetForm();
     } catch (error) {
       console.error("Error saving recurring payment:", error);
+      setErrorMsg(
+        error instanceof Error && error.message
+          ? error.message
+          : "No se pudo guardar el pago. Intenta de nuevo."
+      );
     } finally {
       setLoading(false);
     }
@@ -867,7 +933,7 @@ export function RecurringForm({
 
               {/* Category — income categories */}
               <div className="space-y-2">
-                <Label>Categoría</Label>
+                <Label>Categoría (opcional)</Label>
                 <Select value={category} onValueChange={(v) => { setCategory(v); setSubCategory(""); }}>
                   <SelectTrigger className="rounded-xl">
                     <SelectValue placeholder="Seleccionar categoría" />
@@ -880,6 +946,9 @@ export function RecurringForm({
                     ))}
                   </SelectContent>
                 </Select>
+                <p className="text-[11px] text-gray-400">
+                  Puedes guardar sin categoría.
+                </p>
               </div>
 
               {/* Sub-category — income uses emerald */}
@@ -1043,7 +1112,7 @@ export function RecurringForm({
 
               {/* Category — expense categories */}
               <div className="space-y-2">
-                <Label>Categoría</Label>
+                <Label>Categoría (opcional)</Label>
                 {!useCustomCategory ? (
                   <Select
                     value={category}
@@ -1089,6 +1158,9 @@ export function RecurringForm({
                     </Button>
                   </div>
                 )}
+                <p className="text-[11px] text-gray-400">
+                  Puedes guardar sin categoría.
+                </p>
               </div>
 
               {/* SubCategory — expense uses rose */}
@@ -1169,7 +1241,7 @@ export function RecurringForm({
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
                         <Calendar className="size-3" />
-                        Próximo pago
+                        {frequency === "one_time" ? "Fecha del pago" : "Próximo pago"}
                       </span>
                       <span className="text-xs font-medium text-gray-700 dark:text-gray-300">
                         {formatDate(nextPaymentDate)}
@@ -1178,12 +1250,10 @@ export function RecurringForm({
                   )}
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-gray-500 dark:text-gray-400">
-                      {frequency === "biweekly" ? "Total mensual" : frequency === "weekly" ? "Total mensual estimado" : "Costo anual estimado"}
+                      {previewCost.label}
                     </span>
                     <span className={`text-xs font-bold ${paymentType === "expense" ? "text-rose-700 dark:text-rose-400" : paymentType === "income" ? "text-emerald-700 dark:text-emerald-400" : "text-blue-700 dark:text-blue-400"}`}>
-                      {frequency === "biweekly" || frequency === "weekly"
-                        ? formatCurrency(parsedAmount)
-                        : formatCurrency(annualCost)}
+                      {formatCurrency(previewCost.value)}
                     </span>
                   </div>
                   {selectedSourceName && (
@@ -1231,6 +1301,15 @@ export function RecurringForm({
           )}
         </DialogBody>
         <DialogStickyFooter>
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mb-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 dark:border-rose-900/40 dark:bg-rose-950/30"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose-500" />
+              <p className="text-xs text-rose-700 dark:text-rose-300">{errorMsg}</p>
+            </div>
+          )}
           <Button onClick={handleSubmit} disabled={loading || !description || sameBiweeklyDay || (frequency === "biweekly" ? (!biweeklyAmount1 || parseFloat(biweeklyAmount1) <= 0 || !biweeklyAmount2 || parseFloat(biweeklyAmount2) <= 0) : frequency === "weekly" ? (!weeklyAmount || parseFloat(weeklyAmount) <= 0) : (!amount || parseFloat(amount) <= 0 || !scheduledDate)) || (paymentType === "transfer" && (!sourceAccountId || !destinationAccountId || isSameTransferTarget)) || (paymentType === "income" && !sourceAccountId)} className="w-full rounded-xl" style={scheme.gradientStyle}>
             {loading ? <Loader2 className="size-4 animate-spin mr-2" /> : null}
             {isEditing ? "Guardar Cambios" : "Crear Pago Recurrente"}

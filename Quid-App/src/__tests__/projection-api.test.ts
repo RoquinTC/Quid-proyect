@@ -13,7 +13,9 @@ vi.mock("next-auth", () => ({
 
 import { GET as getProjection } from "@/app/api/finance/projection/route";
 import { POST as createInstallment } from "@/app/api/debts/[id]/installments/route";
+import { PUT as updateInstallment } from "@/app/api/installments/[id]/route";
 import { DELETE as deleteRecurring } from "@/app/api/recurring/[id]/route";
+import { POST as createRecurring } from "@/app/api/recurring/route";
 
 const TEST_EMAIL = "bugfix-projection-f67@quid.local";
 let userId = "";
@@ -27,9 +29,9 @@ function addLocalDays(base: Date, days: number): Date {
   return copy;
 }
 
-async function cleanup() {
+async function cleanupEmail(email: string) {
   const user = await db.user.findUnique({
-    where: { email: TEST_EMAIL },
+    where: { email },
     select: { id: true },
   });
   if (!user) return;
@@ -40,8 +42,14 @@ async function cleanup() {
   await db.installment.deleteMany({ where: { debt: { userId: user.id } } });
   await db.debt.deleteMany({ where: { userId: user.id } });
   await db.budget.deleteMany({ where: { userId: user.id } });
+  await db.subAccount.deleteMany({ where: { account: { userId: user.id } } });
   await db.account.deleteMany({ where: { userId: user.id } });
+  await db.savingsGoal.deleteMany({ where: { userId: user.id } });
   await db.user.delete({ where: { id: user.id } });
+}
+
+async function cleanup() {
+  await cleanupEmail(TEST_EMAIL);
 }
 
 beforeAll(async () => {
@@ -456,6 +464,207 @@ describe("F-68 · proyección global: transferencias internas y gastos reales", 
       await db.savingsGoal.deleteMany({ where: { id: goal.id } });
       await db.subAccount.deleteMany({ where: { id: pocket.id } });
       await db.account.deleteMany({ where: { id: excluded.id } });
+    }
+  });
+});
+
+describe("F-69 · una ocurrencia por gasto recurrente y fecha", () => {
+  it("dos series idénticas del mismo gasto cuentan una vez: 1.500.000 − 800.000 − 400.000 = 300.000", async () => {
+    const email = "bugfix-projection-duplicate@quid.local";
+    await cleanupEmail(email);
+    const user = await db.user.create({
+      data: { email, name: "Projection Duplicate Test", password: "no-usar-en-produccion" },
+    });
+    const account = await db.account.create({
+      data: { userId: user.id, name: "Cuenta disponible", type: "checking", balance: 1_500_000 },
+    });
+    const target = new Date(
+      new Date().getFullYear(),
+      new Date().getMonth() + 1,
+      10,
+      12,
+      0,
+      0
+    );
+    const targetKey = toDateKey(target);
+    const base = {
+      userId: user.id,
+      description: "Servicios destino prueba",
+      amount: 800_000,
+      type: "expense",
+      scheduledDate: target,
+      frequency: "monthly",
+      status: "pending",
+      isRecurring: true,
+      accountId: account.id,
+    } as const;
+    const previousUserId = authState.userId;
+
+    try {
+      await db.recurringPayment.createMany({
+        data: [
+          { ...base, seriesId: "test-f69-serie-a", category: null },
+          { ...base, seriesId: "test-f69-serie-b", category: "Otros" },
+          {
+            ...base,
+            description: "Mercado único",
+            amount: 400_000,
+            frequency: "one_time",
+            isRecurring: false,
+            seriesId: null,
+          },
+        ],
+      });
+
+      authState.userId = user.id;
+      const response = await getProjection(
+        new NextRequest("http://localhost/api/finance/projection?days=60")
+      );
+      expect(response.status).toBe(200);
+      const projection = await response.json();
+
+      expect(projection.startBalance).toBe(1_500_000);
+      expect(projection.endBalance).toBe(300_000);
+      expect(projection.totalOut).toBe(1_200_000);
+      expect(projection.daysInRed).toBe(0);
+
+      const day = projection.days.find(
+        (item: { date: string }) => item.date === targetKey
+      );
+      expect(day).toBeTruthy();
+      const services = day.events.filter(
+        (event: { description: string }) =>
+          event.description === "Servicios destino prueba"
+      );
+      expect(services).toHaveLength(1);
+      expect(services[0].amount).toBe(800_000);
+      expect(services[0].delta).toBe(-800_000);
+      const oneTime = day.events.find(
+        (event: { description: string }) => event.description === "Mercado único"
+      );
+      expect(oneTime?.amount).toBe(400_000);
+      expect(day.events).toHaveLength(2);
+    } finally {
+      authState.userId = previousUserId;
+      await cleanupEmail(email);
+    }
+  });
+
+  it("reintentar el alta del mismo recurrente devuelve la ocurrencia existente y no crea otra serie", async () => {
+    const email = "bugfix-projection-duplicate-create@quid.local";
+    await cleanupEmail(email);
+    const user = await db.user.create({
+      data: { email, name: "Projection Duplicate Create Test", password: "no-usar-en-produccion" },
+    });
+    const account = await db.account.create({
+      data: { userId: user.id, name: "Cuenta disponible", type: "checking", balance: 1_500_000 },
+    });
+    const target = new Date(
+      new Date().getFullYear(),
+      new Date().getMonth() + 1,
+      10,
+      12,
+      0,
+      0
+    );
+    const body = {
+      description: "Servicios destino prueba",
+      amount: 800_000,
+      type: "expense" as const,
+      frequency: "monthly",
+      accountId: account.id,
+      scheduledDate: toDateKey(target),
+      isRecurring: true,
+    };
+    const previousUserId = authState.userId;
+
+    try {
+      authState.userId = user.id;
+      const first = await createRecurring(
+        new NextRequest("http://localhost/api/recurring", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      );
+      expect(first.status).toBe(201);
+      const created = await first.json();
+      expect(created.deduplicated).toBeUndefined();
+
+      // El reintento pudo agregar la categoría que faltaba en el primer intento.
+      const second = await createRecurring(
+        new NextRequest("http://localhost/api/recurring", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, category: "Otros" }),
+        })
+      );
+      expect(second.status).toBe(200);
+      const repeated = await second.json();
+      expect(repeated.id).toBe(created.id);
+      expect(repeated.deduplicated).toBe(true);
+
+      const count = await db.recurringPayment.count({
+        where: { userId: user.id, status: "pending" },
+      });
+      expect(count).toBe(1);
+      const seriesCount = await db.recurringSeries.count({
+        where: { userId: user.id },
+      });
+      expect(seriesCount).toBe(1);
+    } finally {
+      authState.userId = previousUserId;
+      await cleanupEmail(email);
+    }
+  });
+});
+
+describe("F-69 · corregir la cuenta de una compra en cuotas ya creada", () => {
+  it("guardar la cuenta en una compra vieja sin cuenta persiste el cambio", async () => {
+    const old = await db.installment.create({
+      data: {
+        debtId,
+        description: "Compra vieja sin cuenta",
+        totalAmount: 600_000,
+        totalInstallments: 3,
+        currentInstallment: 1,
+        installmentAmount: 200_000,
+        paidAmount: 0,
+        remainingBalance: 600_000,
+        purchaseDate: addLocalDays(new Date(), -5),
+        nextPaymentDate: addLocalDays(new Date(), 25),
+        isPaid: false,
+        accountId: null,
+        category: null,
+      },
+    });
+
+    try {
+      const response = await updateInstallment(
+        new NextRequest(`http://localhost/api/installments/${old.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            description: old.description,
+            totalAmount: 600_000,
+            totalInstallments: 3,
+            purchaseDate: toDateKey(addLocalDays(new Date(), -5)),
+            accountId: chosenAccountId,
+            subAccountId: null,
+            category: null,
+            subCategory: null,
+          }),
+        }),
+        { params: Promise.resolve({ id: old.id }) }
+      );
+      expect(response.status).toBe(200);
+      const updated = await response.json();
+      expect(updated.accountId).toBe(chosenAccountId);
+
+      const saved = await db.installment.findUnique({ where: { id: old.id } });
+      expect(saved?.accountId).toBe(chosenAccountId);
+    } finally {
+      await db.installment.deleteMany({ where: { id: old.id } });
     }
   });
 });

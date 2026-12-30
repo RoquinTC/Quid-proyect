@@ -6,6 +6,8 @@ import {
   toBusinessDateKey,
   installmentEvents,
   installmentTotal,
+  dedupeRecurringOccurrences,
+  recurringOccurrenceKey,
 } from "@/lib/finance/projection";
 
 describe("fechas sin corrimiento", () => {
@@ -229,5 +231,64 @@ describe("cuotas de deuda en la proyección (F-59)", () => {
     const events = installmentEvents([overdue], new Date(2026, 11, 1), new Date(2026, 11, 31));
     expect(events.length).toBeGreaterThan(0);
     expect(events[0].date >= "2026-12-01").toBe(true);
+  });
+});
+
+describe("F-69 · una sola ocurrencia recurrente por fecha", () => {
+  const base = {
+    description: "Servicios destino",
+    amount: 800_000,
+    type: "expense",
+    scheduledDate: new Date("2027-01-10T05:00:00.000Z"),
+    frequency: "monthly",
+    accountId: "acc-main",
+    subAccountId: null,
+    destinationAccountId: null,
+    destinationSubAccountId: null,
+    debtId: null,
+    savingsGoalId: null,
+    payrollGroupId: null,
+  };
+
+  it("dos filas del mismo gasto con distinta categoría o serie son una", () => {
+    const first = { ...base, id: "a", seriesId: "serie-a", category: null };
+    const second = {
+      ...base,
+      id: "b",
+      seriesId: "serie-b",
+      category: "Otros",
+      scheduledDate: new Date("2027-01-10T00:00:00.000Z"),
+    };
+    const unique = dedupeRecurringOccurrences([first, second]);
+    expect(unique).toHaveLength(1);
+    expect(unique[0].id).toBe("a");
+    expect(recurringOccurrenceKey(first)).toBe(recurringOccurrenceKey(second));
+  });
+
+  it("un pago único del mismo día no se come la ocurrencia mensual", () => {
+    const monthly = { ...base, id: "mensual" };
+    const oneTime = {
+      ...base,
+      id: "unico",
+      frequency: "one_time",
+      amount: 400_000,
+    };
+    expect(dedupeRecurringOccurrences([monthly, oneTime])).toHaveLength(2);
+  });
+
+  it("dos pagos únicos idénticos siguen siendo dos gastos reales", () => {
+    const oneTimeA = { ...base, id: "unico-a", frequency: "one_time" };
+    const oneTimeB = { ...base, id: "unico-b", frequency: "one_time" };
+    expect(dedupeRecurringOccurrences([oneTimeA, oneTimeB])).toHaveLength(2);
+  });
+
+  it("fechas, montos o cuentas distintas siguen siendo movimientos distintos", () => {
+    const rows = [
+      { ...base, id: "enero" },
+      { ...base, id: "febrero", scheduledDate: new Date("2027-02-10T05:00:00.000Z") },
+      { ...base, id: "otro-monto", amount: 900_000 },
+      { ...base, id: "otra-cuenta", accountId: "acc-other" },
+    ];
+    expect(dedupeRecurringOccurrences(rows)).toHaveLength(4);
   });
 });

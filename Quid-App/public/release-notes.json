@@ -1,6 +1,18 @@
 {
-  "currentVersion": "1.1.86",
+  "currentVersion": "1.1.87",
   "releases": [
+    {
+      "version": "1.1.87",
+      "date": "2026-12-30",
+      "title": "Quid 1.1.87",
+      "changes": [
+        "Un gasto recurrente ya no se proyecta dos veces el mismo día: se deduplican las ocurrencias idénticas y el alta repetida no crea otra serie",
+        "El formulario de pago recurrente avisa si guardó y muestra los errores en pantalla; la categoría es opcional",
+        "Las compras en cuotas sin cuenta se pueden corregir con el botón «Asignar cuenta» del detalle de deuda",
+        "El pago único muestra su costo real de operación en vez de un costo anual",
+        "El pago anual ya no multiplica su monto por 12 en la vista previa"
+      ]
+    },
     {
       "version": "1.1.86",
       "date": "2026-12-30",
