@@ -276,7 +276,7 @@ export function AppointmentForm({ open, onOpenChange, appointment, onSuccess }: 
           />
         </FormField>
 
-        <FormField label="Fecha y hora" htmlFor="apt-date">
+        <FormField label="Fecha y hora" htmlFor="apt-date" required>
           <Input
             id="apt-date"
             type="datetime-local"
@@ -284,6 +284,11 @@ export function AppointmentForm({ open, onOpenChange, appointment, onSuccess }: 
             onChange={(e) => setDateStr(e.target.value)}
             className="rounded-xl"
           />
+          {!dateStr && (
+            <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+              Elige fecha y hora para habilitar “{isEditing ? "Guardar cambios" : "Agendar cita"}”.
+            </p>
+          )}
         </FormField>
 
         <FormField

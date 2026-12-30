@@ -81,6 +81,10 @@ export function WaterfallChart({
   debtPayments = 0,
 }: WaterfallChartProps) {
   const finalBalance = initialBalance + income - fixedExpenses - variableExpenses - debtPayments;
+  // "Resultado del mes" es el flujo del período (ingresos − gastos), no el
+  // saldo final: ese incluye el saldo inicial y por eso no cuadraba con el
+  // balance de Planear.
+  const periodResult = income - fixedExpenses - variableExpenses - debtPayments;
 
   // Build waterfall data points
   const data = useMemo<WaterfallDataPoint[]>(() => {
@@ -294,13 +298,13 @@ export function WaterfallChart({
         </span>
         <span
           className={`text-xs font-bold ${
-            finalBalance >= 0
+            periodResult >= 0
               ? "text-violet-600 dark:text-violet-400"
               : "text-red-500 dark:text-red-400"
           }`}
         >
-          {finalBalance >= 0 ? "+" : ""}
-          {formatCurrency(finalBalance)}
+          {periodResult >= 0 ? "+" : ""}
+          {formatCurrency(periodResult)}
         </span>
       </div>
     </div>

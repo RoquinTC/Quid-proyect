@@ -152,6 +152,33 @@ export function isRevolvingDebt(type: string | null | undefined): boolean {
   return debtTypeOf(type).behavior === "revolving";
 }
 
+/**
+ * Etiqueta de la tasa con su unidad real.
+ *
+ * En una deuda en cuotas (préstamo) `interestRate` se guarda como tasa
+ * nominal anual mes vencido (NMV); en tarjetas y saldos abiertos es mensual.
+ * El mismo número no puede llamarse "EA" en una pantalla y "mensual" en otra.
+ */
+export function formatDebtRate(
+  type: string | null | undefined,
+  rate: number | null | undefined
+): string {
+  if (rate === null || rate === undefined) return "";
+  return `${rate}% ${isInstallmentDebt(type) ? "NMV anual" : "mensual"}`;
+}
+
+/** Descripción larga de la tasa para el detalle de la deuda. */
+export function describeDebtRate(
+  type: string | null | undefined,
+  rate: number | null | undefined
+): string {
+  if (rate === null || rate === undefined) return "";
+  if (isInstallmentDebt(type)) {
+    return `${rate}% NMV anual (${(rate / 12).toFixed(4)}% mensual)`;
+  }
+  return `${rate}% mensual`;
+}
+
 /** Opciones para el formulario, con su explicación. */
 export const DEBT_TYPE_OPTIONS = DEBT_TYPES.map((definition) => ({
   value: definition.id,

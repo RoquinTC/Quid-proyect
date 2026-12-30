@@ -15,6 +15,7 @@ import { Plus, CreditCard, Zap, Sparkles, CalendarDays, TrendingDown, Info, Arro
 import { motion } from "framer-motion";
 import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
 import type { Debt } from "@/lib/types";
+import { formatDebtRate } from "@/lib/debts/debt-types";
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -477,7 +478,7 @@ export function DebtsView() {
                             <div className="truncate">
                               <p className="truncate font-semibold">{d.name}</p>
                               {d.interestRate !== undefined && d.interestRate !== null && d.interestRate > 0 && (
-                                <p className="text-[9px] text-gray-400 font-normal">Tasa: {d.interestRate}% EA</p>
+                                <p className="text-[9px] text-gray-400 font-normal">Tasa: {formatDebtRate(d.type, d.interestRate)}</p>
                               )}
                             </div>
                           </div>

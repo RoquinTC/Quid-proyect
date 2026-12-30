@@ -1,5 +1,5 @@
 "use client";
-import { isInstallmentDebt } from "@/lib/debts/debt-types";
+import { describeDebtRate, isInstallmentDebt } from "@/lib/debts/debt-types";
 
 import { useState, useEffect, useCallback } from "react";
 import { apiFetch, formatCurrency, formatDate, toColombiaDateString } from "@/lib/api";
@@ -786,7 +786,7 @@ export function DebtDetail() {
           {debt.interestRate && (
             <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
               <Percent className="size-3.5" />
-              <span>Tasa: {debt.interestRate}% {isLoan ? `NMV anual (${((debt.interestRate ?? 0) / 12).toFixed(4)}% mensual)` : "mensual"}</span>
+              <span>Tasa: {describeDebtRate(debt.type, debt.interestRate)}</span>
               {isLoanFixed && (
                 <span className="text-xs text-gray-400">(nominal mes vencido)</span>
               )}

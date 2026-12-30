@@ -60,6 +60,10 @@ export function DashboardPage() {
     accounts: "/api/accounts",
     budgets: "/api/budgets",
     debts: "/api/debts",
+    // Mismos flujos reales del período que Planear y Análisis. El ingreso no
+    // se lee de `budget.spent`: si no hay presupuesto de ingreso, ese gasto
+    // queda en 0 aunque la plata sí entró.
+    spendingIncome: "/api/budgets/spending-income?periodOffset=0",
   });
 
   // Transport data for fuel widget
@@ -72,6 +76,10 @@ export function DashboardPage() {
   const accounts = (data.accounts || []) as Account[];
   const budgets = (data.budgets || []) as Budget[];
   const debts = (data.debts || []) as Debt[];
+  const periodFlows = (data.spendingIncome || null) as {
+    totalIncome?: number;
+    totalExpense?: number;
+  } | null;
 
   // ============================================================
   // COMPUTED VALUES
@@ -83,8 +91,8 @@ export function DashboardPage() {
 
   const incomeBudgets = budgets.filter((b) => b.type === "income");
   const expenseBudgets = budgets.filter((b) => b.type === "expense");
-  const monthlyIncome = incomeBudgets.reduce((sum, b) => sum + b.spent, 0);
-  const monthlyExpenses = expenseBudgets.reduce((sum, b) => sum + b.spent, 0);
+  const monthlyIncome = Number(periodFlows?.totalIncome) || 0;
+  const monthlyExpenses = Number(periodFlows?.totalExpense) || 0;
   const totalExpenseBudget = expenseBudgets.reduce((sum, b) => sum + b.amount, 0);
   const totalIncomeBudget = incomeBudgets.reduce((sum, b) => sum + b.amount, 0);
   const budgetPercentage = totalExpenseBudget > 0

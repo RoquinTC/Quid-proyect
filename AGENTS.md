@@ -586,6 +586,33 @@ día con saldo disponible y apartado. El evento de cuota lleva la cuenta y el
 bolsillo, y las cuotas de una misma tarjeta solo se agrupan si salen del mismo
 lugar. Tests: `finance-projection-buckets.test.ts` (10).
 
+**F-66 · revisión de 9 bugs (hecho 2026-12-29)**:
+- **Inicio/Cuentas**: ingresos y gastos salen de
+  `/api/budgets/spending-income?periodOffset=0`, no de `budget.spent`. Un
+  ingreso manual sin presupuesto de ingreso ya se cuenta.
+- **Ahorros**: `syncSavingsBudget` guarda en `spent` solo los aportes del
+  período (helper `lib/finance/savings-budget.ts`); el saldo de la meta sigue
+  siendo `currentAmount`. `/api/budgets` y `/api/savings` refrescan al listar.
+- **Análisis/Planear**: `lib/finance/period-actuals.ts` (`summarizePeriodFlows`,
+  `periodInitialBalance`) unifica los flujos reales; la cascada muestra como
+  "Resultado del mes" ingreso − gasto del período y parte del saldo real.
+- **Proyección**: si una cuota tiene `installmentAmount = 0`, usa
+  `getScheduledCapital` (total / cuotas) como el flujo de pago. Era el caso de
+  una compra de tarjeta con cuota vencida que la proyección ignoraba.
+- **CDT → meta**: `POST /api/cdts` sincroniza la meta al crear un CDT vinculado;
+  `GET /api/savings` refresca saldos al listar.
+- **Aporte a meta**: `savingsContributeSchema.description` acepta `null` (el
+  formulario lo enviaba vacío y fallaba con "Datos inválidos").
+- **Cuentas**: los botones Ingreso/Gasto abren `TransactionForm` con su
+  `defaultType`; al abrir manda el botón que lo abrió.
+- **Formularios**: `FormField`/labels marcan obligatorios y muestran qué falta
+  en cita médica, CDT y meta (helpers en `lib/forms/required-fields.ts`).
+- **Tasas**: `formatDebtRate`/`describeDebtRate` en `lib/debts/debt-types.ts`
+  unifican la etiqueta (préstamo = NMV anual; tarjeta = mensual).
+- Tests nuevos: `finance-period-actuals`, `finance-savings-budget`,
+  `savings-cdt-sync` (rutas con base local), `ui-bugfixes` y caso F-66 en
+  `projection`.
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).

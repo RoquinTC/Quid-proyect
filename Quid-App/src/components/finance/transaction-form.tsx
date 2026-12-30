@@ -176,8 +176,10 @@ export function TransactionForm({
 
   useEffect(() => {
     if (defaultAccountId) setAccountId(defaultAccountId);
-    if (defaultType) setType(defaultType);
-  }, [defaultAccountId, defaultType]);
+    // Al abrir, el botón que abrió el formulario manda: "Ingreso" debe abrir
+    // en ingreso aunque la vez anterior se haya cambiado el tipo a mano.
+    if (open && defaultType) setType(defaultType);
+  }, [defaultAccountId, defaultType, open]);
 
   const fetchAccounts = useCallback(async () => {
     try {

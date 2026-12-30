@@ -7,16 +7,29 @@
  * 
  * - Each goal's `currentAmount` = manual contributions + linked account/subaccount balances + CDT invested amounts
  * - Budget `amount` = sum of all active savings goals' targetAmount
- * - Budget `spent` = sum of all active savings goals' currentAmount
+ * - Budget `spent` = lo aportado a cada meta en el período actual (no el saldo
+ *   acumulado de la meta, que inflaba los gastos del mes)
  * 
  * This ensures the budget progress bar accurately reflects savings progress.
  */
 
 import { db } from "./db";
 import { toNumber } from "./decimal-serializer";
+import { getColombiaNow } from "./api";
+import { getBudgetPeriod } from "./holidays";
+import { savingsContributionsInPeriod } from "./finance/savings-budget";
 
 export async function syncSavingsBudget(userId: string): Promise<void> {
   try {
+    // El presupuesto de Ahorros es del período actual: solo los aportes de
+    // este período cuentan como gasto, no todo lo acumulado en la meta.
+    const settings = await db.userSettings.findUnique({ where: { userId } });
+    const { start: periodStart, end: periodEnd } = getBudgetPeriod(
+      settings,
+      getColombiaNow()
+    );
+    const periodEndExclusive = new Date(periodEnd.getTime() + 24 * 60 * 60 * 1000);
+
     // First, recalculate currentAmount for each active goal based on linked accounts + CDTs + contributions
     const activeGoals = await db.savingsGoal.findMany({
       where: { userId, isActive: true },
@@ -28,9 +41,13 @@ export async function syncSavingsBudget(userId: string): Promise<void> {
           },
         },
         cdts: { select: { amount: true, status: true } },
-        contributions: { select: { amount: true, description: true, accountId: true } },
+        contributions: {
+          select: { amount: true, description: true, accountId: true, date: true },
+        },
       },
     });
+
+    const periodSpentByGoal = new Map<string, number>();
 
     for (const goal of activeGoals) {
       // Calculate current from linked accounts (live balances)
@@ -85,6 +102,15 @@ export async function syncSavingsBudget(userId: string): Promise<void> {
       // (not snapshots) and only add manual contributions that aren't linked-account snapshots.
       const newCurrentAmount = manualContributions + linkedBalance + cdtBalance;
 
+      periodSpentByGoal.set(
+        goal.id,
+        savingsContributionsInPeriod(
+          goal.contributions,
+          periodStart,
+          periodEndExclusive
+        )
+      );
+
       // Only update if there's a meaningful difference to avoid unnecessary writes
       if (Math.abs(toNumber(goal.currentAmount) - newCurrentAmount) > 0.01) {
         await db.savingsGoal.update({
@@ -118,13 +144,18 @@ export async function syncSavingsBudget(userId: string): Promise<void> {
       // Update existing parent budget — set to 0 since children hold the actual amounts.
       // The parent is just a grouping container; individual goals are subcategories.
       // This prevents double-counting when the display adds parent + children.
-      await db.budget.update({
-        where: { id: parentBudget.id },
-        data: {
-          amount: 0,
-          spent: 0,
-        },
-      });
+      if (
+        Math.abs(toNumber(parentBudget.amount)) > 0.01 ||
+        Math.abs(toNumber(parentBudget.spent)) > 0.01
+      ) {
+        await db.budget.update({
+          where: { id: parentBudget.id },
+          data: {
+            amount: 0,
+            spent: 0,
+          },
+        });
+      }
     } else if (goals.length > 0) {
       // Create parent budget only if there are active goals
       // Parent has 0 amounts — it's just a container for the subcategories
@@ -159,14 +190,23 @@ export async function syncSavingsBudget(userId: string): Promise<void> {
         },
       });
 
+      const targetAmount = toNumber(goal.targetAmount);
+      const periodSpent = periodSpentByGoal.get(goal.id) ?? 0;
+
       if (subBudget) {
-        await db.budget.update({
-          where: { id: subBudget.id },
-          data: {
-            amount: toNumber(goal.targetAmount),
-            spent: toNumber(goal.currentAmount),
-          },
-        });
+        // Evita escrituras en cada lectura de /api/budgets.
+        if (
+          Math.abs(toNumber(subBudget.amount) - targetAmount) > 0.01 ||
+          Math.abs(toNumber(subBudget.spent) - periodSpent) > 0.01
+        ) {
+          await db.budget.update({
+            where: { id: subBudget.id },
+            data: {
+              amount: targetAmount,
+              spent: periodSpent,
+            },
+          });
+        }
       } else {
         await db.budget.create({
           data: {
@@ -174,8 +214,8 @@ export async function syncSavingsBudget(userId: string): Promise<void> {
             category: "Ahorros",
             subCategory,
             type: "expense",
-            amount: toNumber(goal.targetAmount),
-            spent: toNumber(goal.currentAmount),
+            amount: targetAmount,
+            spent: periodSpent,
             period: "monthly",
           },
         });

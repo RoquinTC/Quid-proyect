@@ -3,6 +3,13 @@
 import { useState, useEffect, useRef, ReactNode, useMemo } from "react";
 import { apiFetch, formatCurrency, calcPercentage, getColombiaNow, parseLocalDate } from "@/lib/api";
 import { balanceBreakdown } from "@/lib/finance/available";
+import {
+  FIXED_EXPENSE_CATEGORIES,
+  isCurrentCalendarMonth,
+  periodInitialBalance,
+  summarizePeriodFlows,
+  type PeriodCategoryRow,
+} from "@/lib/finance/period-actuals";
 import { useMultiQuery } from "@/lib/local/hooks/queries";
 import { useDataEvent } from "@/hooks/use-data-event";
 import { useAppStore } from "@/lib/store";
@@ -583,6 +590,8 @@ export function AccountsView() {
     recurring: "/api/recurring",
     transactions: "/api/transactions",
     monthlySummary: "/api/dashboard/monthly-summary?months=12",
+    // Flujos reales del período (misma fuente que Inicio y Planear).
+    spendingIncome: "/api/budgets/spending-income?periodOffset=0",
   });
 
   // ── Reactivity: refetch when transactions or accounts change ──
@@ -599,9 +608,15 @@ export function AccountsView() {
   const txRaw = multiData.transactions as unknown as { transactions: Transaction[]; nextCursor: string | null } | undefined;
   const transactions = txRaw?.transactions ?? (Array.isArray(multiData.transactions) ? multiData.transactions as unknown as Transaction[] : []);
   const monthlySummary = (multiData.monthlySummary as unknown as MonthlySummaryResponse | undefined) ?? null;
+  const spendingIncome = (multiData.spendingIncome || null) as {
+    totalIncome?: number;
+    totalExpense?: number;
+    categoryBreakdown?: PeriodCategoryRow[];
+  } | null;
 
   const [showAccountForm, setShowAccountForm] = useState(false);
   const [showTransactionForm, setShowTransactionForm] = useState(false);
+  const [transactionFormType, setTransactionFormType] = useState<"income" | "expense">("expense");
   const [widgetConfig, setWidgetConfig] = useState<WidgetConfig[]>(DEFAULT_WIDGET_ORDER);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [tempConfig, setTempConfig] = useState<WidgetConfig[]>([]);
@@ -639,12 +654,26 @@ export function AccountsView() {
   const availableBalance = balances.available;
   const excludedBalance = balances.apartado;
 
+  const viewingCurrentMonth = isCurrentCalendarMonth(selectedDate, getColombiaNow());
+  const periodSummary = useMemo(
+    () =>
+      spendingIncome?.categoryBreakdown
+        ? summarizePeriodFlows(spendingIncome.categoryBreakdown)
+        : null,
+    [spendingIncome]
+  );
+  const actualPeriod = viewingCurrentMonth ? periodSummary : null;
+
   const highYieldAccounts = accounts.filter((a) => a.isHighYield);
 
   const incomeBudgets = budgets.filter((b) => b.type === "income");
   const expenseBudgets = budgets.filter((b) => b.type === "expense");
-  const monthlyIncome = incomeBudgets.reduce((sum, b) => sum + Number(b.spent), 0);
-  const monthlyExpenses = expenseBudgets.reduce((sum, b) => sum + Number(b.spent), 0);
+  const monthlyIncome = actualPeriod
+    ? actualPeriod.income
+    : incomeBudgets.reduce((sum, b) => sum + Number(b.spent), 0);
+  const monthlyExpenses = actualPeriod
+    ? actualPeriod.expenses
+    : expenseBudgets.reduce((sum, b) => sum + Number(b.spent), 0);
 
   // Evolution chart data
   const evolutionData = useMemo(() => {
@@ -660,17 +689,36 @@ export function AccountsView() {
   // Expense breakdown (Tus Gastos)
   const expenseByCategory = useMemo(() => {
     const categoryMap = new Map<string, { name: string; amount: number; color: string; emoji: string }>();
-    for (const b of expenseBudgets) {
-      const existing = categoryMap.get(b.category);
-      if (existing) {
-      existing.amount += Number(b.spent);
-      } else {
-        categoryMap.set(b.category, {
-          name: b.category,
-          amount: b.spent,
-          color: CATEGORY_COLORS[b.category] || "#6B7280",
-          emoji: CATEGORY_ICONS[b.category] || "📦",
-        });
+
+    if (viewingCurrentMonth && spendingIncome?.categoryBreakdown) {
+      for (const row of spendingIncome.categoryBreakdown) {
+        if (row.type !== "expense") continue;
+        const name = row.category || "Sin categoría";
+        const existing = categoryMap.get(name);
+        if (existing) {
+          existing.amount += Number(row.amount) || 0;
+        } else {
+          categoryMap.set(name, {
+            name,
+            amount: Number(row.amount) || 0,
+            color: CATEGORY_COLORS[name] || "#6B7280",
+            emoji: CATEGORY_ICONS[name] || "📦",
+          });
+        }
+      }
+    } else {
+      for (const b of expenseBudgets) {
+        const existing = categoryMap.get(b.category);
+        if (existing) {
+          existing.amount += Number(b.spent);
+        } else {
+          categoryMap.set(b.category, {
+            name: b.category,
+            amount: b.spent,
+            color: CATEGORY_COLORS[b.category] || "#6B7280",
+            emoji: CATEGORY_ICONS[b.category] || "📦",
+          });
+        }
       }
     }
     const totalSpent = Array.from(categoryMap.values()).reduce((s, c) => s + c.amount, 0);
@@ -681,28 +729,29 @@ export function AccountsView() {
         ...cat,
         percentage: totalSpent > 0 ? calcPercentage(cat.amount, totalSpent) : 0,
       }));
-  }, [expenseBudgets]);
+  }, [expenseBudgets, viewingCurrentMonth, spendingIncome]);
 
   const totalSpentOnCategories = expenseByCategory.reduce((s, c) => s + Number(c.amount), 0);
 
   // ── Waterfall chart computed values ──
-  const FIXED_CATEGORIES = new Set(["Vivienda", "Servicios", "Suscripciones", "Deudas"]);
+  const fixedExpenses = useMemo(() => {
+    if (actualPeriod) return actualPeriod.fixedExpenses + actualPeriod.debtPayments;
+    return expenseBudgets
+      .filter((b) => FIXED_EXPENSE_CATEGORIES.has(b.category) || b.category === "Deudas")
+      .reduce((sum, b) => sum + Number(b.spent), 0);
+  }, [expenseBudgets, actualPeriod]);
 
-  const fixedExpenses = useMemo(() =>
-    expenseBudgets
-      .filter((b) => FIXED_CATEGORIES.has(b.category))
-      .reduce((sum, b) => sum + Number(b.spent), 0),
-    [expenseBudgets]
-  );
-
-  const variableExpenses = useMemo(() =>
-    expenseBudgets
-      .filter((b) => !FIXED_CATEGORIES.has(b.category))
-      .reduce((sum, b) => sum + Number(b.spent), 0),
-    [expenseBudgets]
-  );
+  const variableExpenses = useMemo(() => {
+    if (actualPeriod) return actualPeriod.variableExpenses;
+    return expenseBudgets
+      .filter((b) => !FIXED_EXPENSE_CATEGORIES.has(b.category) && b.category !== "Deudas")
+      .reduce((sum, b) => sum + Number(b.spent), 0);
+  }, [expenseBudgets, actualPeriod]);
 
   const waterfallInitialBalance = useMemo(() => {
+    if (actualPeriod) {
+      return periodInitialBalance(grandTotal, actualPeriod.balance);
+    }
     if (!monthlySummary?.historical || monthlySummary.historical.length < 2) return 0;
     const selectedMonthKey = `${selectedDate.year}-${String(selectedDate.month).padStart(2, "0")}`;
     const selectedIdx = monthlySummary.historical.findIndex(
@@ -712,7 +761,7 @@ export function AccountsView() {
       return Number(monthlySummary.historical[selectedIdx - 1].balance) || 0;
     }
     return 0;
-  }, [monthlySummary, selectedDate]);
+  }, [monthlySummary, selectedDate, actualPeriod, grandTotal]);
 
   // Recent transactions with date grouping (last 10)
   const groupedTransactions = useMemo(() => {
@@ -979,7 +1028,10 @@ export function AccountsView() {
             <Button
               variant="outline"
               className="flex-1 h-11 rounded-xl border-dashed border-emerald-300 dark:border-emerald-700 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/10"
-              onClick={() => setShowTransactionForm(true)}
+              onClick={() => {
+                setTransactionFormType("income");
+                setShowTransactionForm(true);
+              }}
             >
               <TrendingUp className="size-4 mr-1" />
               Ingreso
@@ -987,7 +1039,10 @@ export function AccountsView() {
             <Button
               variant="outline"
               className="flex-1 h-11 rounded-xl border-dashed border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/10"
-              onClick={() => setShowTransactionForm(true)}
+              onClick={() => {
+                setTransactionFormType("expense");
+                setShowTransactionForm(true);
+              }}
             >
               <TrendingDown className="size-4 mr-1" />
               Gasto
@@ -1613,8 +1668,8 @@ export function AccountsView() {
       <TransactionForm
         open={showTransactionForm}
         onOpenChange={setShowTransactionForm}
+        defaultType={transactionFormType}
       />
     </>
   );
 }
-

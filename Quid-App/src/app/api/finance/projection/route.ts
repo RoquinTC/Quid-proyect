@@ -112,6 +112,7 @@ export async function GET(req: NextRequest) {
       select: {
         id: true,
         description: true,
+        totalAmount: true,
         installmentAmount: true,
         interestAmount: true,
         otherChargesAmount: true,
@@ -130,6 +131,7 @@ export async function GET(req: NextRequest) {
         id: row.id,
         description: row.description,
         debtName: row.debt.name,
+        totalAmount: toNumber(row.totalAmount),
         installmentAmount: toNumber(row.installmentAmount),
         interestAmount: row.interestAmount ? toNumber(row.interestAmount) : null,
         otherChargesAmount: row.otherChargesAmount ? toNumber(row.otherChargesAmount) : null,

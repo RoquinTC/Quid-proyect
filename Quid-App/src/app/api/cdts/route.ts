@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { validateBody, cdtCreateSchema } from '@/lib/validations'
+import { syncSavingsBudget } from '@/lib/savings-budget-sync'
 
 // GET /api/cdts — list CDTs for authenticated user
 export async function GET() {
@@ -56,6 +57,21 @@ export async function POST(request: Request) {
         account: { select: { id: true, name: true, type: true, color: true } },
       },
     })
+
+    // Un CDT vinculado a una meta cuenta como aporte de la meta desde que se
+    // crea. Antes solo se sincronizaba al editar/eliminar, así que la meta
+    // seguía mostrando $0 hasta hacer un aporte manual.
+    if (cdt.goalId) {
+      await syncSavingsBudget(session.user.id)
+      const synced = await db.cDT.findUnique({
+        where: { id: cdt.id },
+        include: {
+          goal: { select: { id: true, name: true, targetAmount: true, currentAmount: true } },
+          account: { select: { id: true, name: true, type: true, color: true } },
+        },
+      })
+      if (synced) return NextResponse.json(synced, { status: 201 })
+    }
 
     return NextResponse.json(cdt, { status: 201 })
   } catch (error: any) {

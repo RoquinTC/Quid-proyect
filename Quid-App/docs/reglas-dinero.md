@@ -127,6 +127,27 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
   avisa si una cuenta concreta se queda en negativo (hay que pasarle plata).
 - No se inventan ingresos futuros: solo entran los pagos programados que ya
   existen.
+- Si una cuota vieja quedó guardada con `installmentAmount = 0` (por ejemplo,
+  después de reversar un pago), se usa el capital programado de la compra
+  (`totalAmount / totalInstallments`, vía `getScheduledCapital`) para que la
+  proyección no la ignore.
+
+## 8c. Ingresos y gastos del período (F-66)
+
+- Inicio, Cuentas, Planear (gráfico y balance) y el resultado de la cascada de
+  Análisis leen **los mismos flujos reales del período**:
+  `/api/budgets/spending-income?periodOffset=0`.
+- Ingresos = transacciones de ingreso reales (sin transferencias entre cuentas
+  propias). Gastos = transacciones de gasto + compras de tarjeta del período +
+  aportes a metas sin cuenta de origen.
+- El presupuesto de **Ahorros** muestra el **aporte del período**, no el saldo
+  acumulado de la meta. Las fotos por vincular cuentas, desvinculaciones y
+  traslados de CDT no cuentan como gasto mensual.
+- El "Resultado del mes" de la cascada es ingreso − gasto del período; el saldo
+  final de la cascada parte del saldo real de las cuentas.
+- Un préstamo guarda su tasa como **NMV anual**; tarjetas y saldos abiertos la
+  guardan como **mensual**. La unidad se muestra con `formatDebtRate` /
+  `describeDebtRate` de `lib/debts/debt-types.ts`.
 
 ---
 

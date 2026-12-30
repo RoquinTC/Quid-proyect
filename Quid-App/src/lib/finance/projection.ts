@@ -11,6 +11,8 @@
  * Es puro y sin dependencias para poder probarlo con casos concretos.
  */
 
+import { getScheduledCapital } from "@/lib/installment-payment";
+
 export type ProjectionEvent = {
   /** Fecha en formato YYYY-MM-DD. */
   date: string;
@@ -155,6 +157,8 @@ export type InstallmentLike = {
   description: string;
   debtName: string;
   installmentAmount: number;
+  /** F-66 · monto total de la compra; respaldo si una fila quedó con cuota 0. */
+  totalAmount?: number | null;
   interestAmount?: number | null;
   otherChargesAmount?: number | null;
   currentInstallment: number;
@@ -172,8 +176,17 @@ export type InstallmentLike = {
 
 /** Cuota total = capital + interés + otros cargos. */
 export function installmentTotal(row: InstallmentLike): number {
+  // F-66 · Algunas filas heredadas quedaron con `installmentAmount = 0` tras
+  // reversar un pago, aunque la compra sí tiene cuota programada. El pago usa
+  // `getScheduledCapital` (total / número de cuotas) como respaldo; la
+  // proyección debe hacer lo mismo o ignora la cuota por completo.
+  const scheduledCapital = getScheduledCapital({
+    totalAmount: row.totalAmount ?? 0,
+    totalInstallments: row.totalInstallments,
+    installmentAmount: row.installmentAmount,
+  });
   const total =
-    Math.max(0, row.installmentAmount) +
+    Math.max(0, scheduledCapital) +
     Math.max(0, row.interestAmount ?? 0) +
     Math.max(0, row.otherChargesAmount ?? 0);
   return Math.round(total * 100) / 100;

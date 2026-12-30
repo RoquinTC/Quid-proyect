@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { validateBody, budgetCreateSchema } from "@/lib/validations";
+import { syncSavingsBudget } from "@/lib/savings-budget-sync";
 
 export async function GET() {
   try {
@@ -10,6 +11,11 @@ export async function GET() {
     if (!session?.user?.id) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
+
+    // El presupuesto de Ahorros depende de los aportes del período y del saldo
+    // vivo de cuentas/CDTs vinculados: se refresca antes de listar para que no
+    // quede mostrando el saldo acumulado de la meta ni datos viejos.
+    await syncSavingsBudget(session.user.id);
 
     const budgets = await db.budget.findMany({
       where: { userId: session.user.id },

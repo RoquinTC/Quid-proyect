@@ -394,7 +394,8 @@ export const savingsUpdateSchema = z.object({
 
 export const savingsContributeSchema = z.object({
   amount: z.number().positive("El monto debe ser positivo"),
-  description: z.string().optional(),
+  // El formulario envía `null` cuando la descripción está vacía.
+  description: z.string().nullable().optional(),
   accountId: z.string().nullable().optional(),
   subAccountId: z.string().nullable().optional(),
 });

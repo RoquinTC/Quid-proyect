@@ -18,6 +18,10 @@ import { CurrencyInput } from "@/components/ui/currency-input";
 import { apiFetch, formatCurrency, calculateCDTInterest, getCDTBreakdown, getCurrentCDTInterest, getDaysBetween, calculateCDTReteFuente, getColombiaTodayString, toColombiaDateString } from "@/lib/api";
 import { Loader2, TrendingUp, Landmark, Link2, Banknote } from "lucide-react";
 import type { SubAccount, CDTGoal, CDTAccount, CDT } from "@/lib/types";
+import {
+  missingFieldsMessage,
+  missingRequiredFields,
+} from "@/lib/forms/required-fields";
 
 const colorOptions = [
   "#14B8A6", "#0D9488", "#10B981", "#22C55E",
@@ -245,6 +249,15 @@ export function CDTForm({ open, onOpenChange, onSuccess, editCDT }: CDTFormProps
 
   const showWithdrawButton = isEditing && (editCDT?.status === "matured" || editCDT?.status === "active");
 
+  const missingCdtLabels = missingRequiredFields([
+    { label: "Banco", missing: !bank.trim() },
+    { label: "Monto invertido", missing: !amount || parseFloat(amount) <= 0 },
+    { label: "Tasa efectiva anual", missing: !effectiveRate || parseFloat(effectiveRate) <= 0 },
+    { label: "Fecha de apertura", missing: !startDate },
+    { label: "Fecha de vencimiento", missing: !endDate },
+  ]);
+  const missingCdtMessage = missingFieldsMessage(missingCdtLabels);
+
   // Get the selected finalize account's subaccounts
   const finalizeAccount = accounts.find(a => a.id === finalizeAccountId);
 
@@ -261,7 +274,7 @@ export function CDTForm({ open, onOpenChange, onSuccess, editCDT }: CDTFormProps
         <DialogBody className="space-y-4">
           {/* Bank Name */}
           <div className="space-y-2">
-            <Label>Banco</Label>
+            <Label>Banco <span className="text-rose-500" aria-hidden="true">*</span></Label>
             <Input
               placeholder="Ej: Bancolombia"
               value={bank}
@@ -272,13 +285,13 @@ export function CDTForm({ open, onOpenChange, onSuccess, editCDT }: CDTFormProps
 
           {/* Amount */}
           <div className="space-y-2">
-            <Label>Monto Invertido</Label>
+            <Label>Monto Invertido <span className="text-rose-500" aria-hidden="true">*</span></Label>
             <CurrencyInput value={amount} onChange={setAmount} showPrefix placeholder="0" className="rounded-xl" />
           </div>
 
           {/* Effective Rate */}
           <div className="space-y-2">
-            <Label>Tasa Efectiva Anual (%EA)</Label>
+            <Label>Tasa Efectiva Anual (%EA) <span className="text-rose-500" aria-hidden="true">*</span></Label>
             <div className="relative">
               <Input
                 type="number"
@@ -296,7 +309,7 @@ export function CDTForm({ open, onOpenChange, onSuccess, editCDT }: CDTFormProps
 
           {/* Start Date */}
           <div className="space-y-2">
-            <Label>Fecha de Apertura</Label>
+            <Label>Fecha de Apertura <span className="text-rose-500" aria-hidden="true">*</span></Label>
             <Input
               type="date"
               value={startDate}
@@ -307,7 +320,7 @@ export function CDTForm({ open, onOpenChange, onSuccess, editCDT }: CDTFormProps
 
           {/* End Date */}
           <div className="space-y-2">
-            <Label>Fecha de Vencimiento</Label>
+            <Label>Fecha de Vencimiento <span className="text-rose-500" aria-hidden="true">*</span></Label>
             <Input
               type="date"
               value={endDate}
@@ -482,10 +495,15 @@ export function CDTForm({ open, onOpenChange, onSuccess, editCDT }: CDTFormProps
         </DialogBody>
 
         <DialogStickyFooter className="space-y-2">
+          {missingCdtMessage && (
+            <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+              {missingCdtMessage}
+            </p>
+          )}
           {/* Submit Button */}
           <Button
             onClick={handleSubmit}
-            disabled={loading || !bank || !amount || !effectiveRate || !startDate || !endDate}
+            disabled={loading || missingCdtLabels.length > 0}
             className="w-full rounded-xl bg-gradient-to-r from-teal-600 to-teal-500"
           >
             {loading ? (

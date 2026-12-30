@@ -78,7 +78,14 @@ export function SavingsContributeForm({
       setSelectedAccountId("");
     } catch (error) {
       console.error("Error contributing:", error);
-      toast.error("Error al registrar el aporte");
+      const message = error instanceof Error ? error.message : "";
+      toast.error(
+        message && message !== "Datos inválidos"
+          ? `No se pudo registrar el aporte: ${message}`
+          : "No se pudo registrar el aporte. Revisa el monto e inténtalo de nuevo."
+      );
+      // No se cierra el formulario ni se limpia el monto: el usuario puede
+      // corregir y reintentar sin volver a escribirlo.
     } finally {
       setLoading(false);
     }

@@ -2,6 +2,13 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { balanceBreakdown } from "@/lib/finance/available";
+import {
+  FIXED_EXPENSE_CATEGORIES,
+  isCurrentCalendarMonth,
+  periodInitialBalance,
+  summarizePeriodFlows,
+  type PeriodCategoryRow,
+} from "@/lib/finance/period-actuals";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -168,6 +175,10 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
     debts: "/api/debts",
     recurring: "/api/recurring",
     monthlySummary: "/api/dashboard/monthly-summary?months=12",
+    // Flujos reales del período: la misma fuente que Planear. Inicio/Análisis
+    // ya no mezclan ingresos reales con `budget.spent` (que incluía el saldo
+    // completo de Ahorros).
+    spendingIncome: "/api/budgets/spending-income?periodOffset=0",
   });
 
   // ── Reactivity: refetch when transactions or accounts change ──
@@ -183,6 +194,13 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
   const debts = (multiData.debts || []) as Debt[];
   const recurringPayments = (multiData.recurring || []) as RecurringPayment[];
   const monthlySummary = (multiData.monthlySummary as unknown as MonthlySummaryResponse | undefined) ?? null;
+  const spendingIncome = (multiData.spendingIncome || null) as {
+    periodStart?: string;
+    periodEnd?: string;
+    totalIncome?: number;
+    totalExpense?: number;
+    categoryBreakdown?: PeriodCategoryRow[];
+  } | null;
 
   const [evolutionRange, setEvolutionRange] = useState<"6M" | "12M">("6M");
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -229,9 +247,21 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
   // F-53 · el widget "Balance" muestra dinero DISPONIBLE, no el total con lo apartado.
   const balances = balanceBreakdown(accounts);
   const totalBalance = balances.available;
+  const totalBalanceAll = balances.total;
 
   const incomeBudgets = budgets.filter((b) => b.type === "income");
   const expenseBudgets = budgets.filter((b) => b.type === "expense");
+
+  // Flujos reales del período actual (los mismos de Planear).
+  const viewingCurrentMonth = isCurrentCalendarMonth(selectedDate, getColombiaNow());
+  const periodSummary = useMemo(
+    () =>
+      spendingIncome?.categoryBreakdown
+        ? summarizePeriodFlows(spendingIncome.categoryBreakdown)
+        : null,
+    [spendingIncome]
+  );
+  const actualPeriod = viewingCurrentMonth ? periodSummary : null;
 
   // ── Month-aware income/expenses from monthly-summary API ──
   // The monthly-summary API provides historical income/expenses per month.
@@ -240,12 +270,16 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
   const selectedMonthKey = `${selectedDate.year}-${String(selectedDate.month).padStart(2, "0")}`;
   const selectedMonthData = monthlySummary?.historical?.find((d) => d.month === selectedMonthKey);
   // Fallback to budget totals if monthly-summary doesn't have data for the selected month
-  const monthlyIncome = selectedMonthData
-    ? Number(selectedMonthData.income) || 0
-    : incomeBudgets.reduce((sum, b) => sum + Number(b.spent), 0);
-  const monthlyExpenses = selectedMonthData
-    ? Number(selectedMonthData.expenses) || 0
-    : expenseBudgets.reduce((sum, b) => sum + Number(b.spent), 0);
+  const monthlyIncome = actualPeriod
+    ? actualPeriod.income
+    : selectedMonthData
+      ? Number(selectedMonthData.income) || 0
+      : 0;
+  const monthlyExpenses = actualPeriod
+    ? actualPeriod.expenses
+    : selectedMonthData
+      ? Number(selectedMonthData.expenses) || 0
+      : 0;
 
   // Month display name
   const selectedMonthName = FULL_MONTH_NAMES[String(selectedDate.month).padStart(2, "0")];
@@ -317,19 +351,41 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
   // loan payments are tracked as "Deudas" budget which is handled separately.
   const expenseByCategory = useMemo(() => {
     const categoryMap = new Map<string, { name: string; amount: number; color: string; emoji: string }>();
-    for (const b of expenseBudgets) {
-      // Skip "Deudas" — it's shown separately in Waterfall and Health Score
-      if (b.category === "Deudas") continue;
-      const existing = categoryMap.get(b.category);
-      if (existing) {
-        existing.amount += b.spent;
-      } else {
-        categoryMap.set(b.category, {
-          name: b.category,
-          amount: b.spent,
-          color: CATEGORY_COLORS[b.category] || "#6B7280",
-          emoji: CATEGORY_ICONS[b.category] || "📦",
-        });
+
+    if (viewingCurrentMonth && spendingIncome?.categoryBreakdown) {
+      // Gasto real del período, categoría por categoría (incluye compras de
+      // tarjeta), no el `spent` acumulado de los presupuestos.
+      for (const row of spendingIncome.categoryBreakdown) {
+        if (row.type !== "expense") continue;
+        const name = row.category || "Sin categoría";
+        if (name === "Deudas") continue;
+        const existing = categoryMap.get(name);
+        if (existing) {
+          existing.amount += Number(row.amount) || 0;
+        } else {
+          categoryMap.set(name, {
+            name,
+            amount: Number(row.amount) || 0,
+            color: CATEGORY_COLORS[name] || "#6B7280",
+            emoji: CATEGORY_ICONS[name] || "📦",
+          });
+        }
+      }
+    } else {
+      for (const b of expenseBudgets) {
+        // Skip "Deudas" — it's shown separately in Waterfall and Health Score
+        if (b.category === "Deudas") continue;
+        const existing = categoryMap.get(b.category);
+        if (existing) {
+          existing.amount += b.spent;
+        } else {
+          categoryMap.set(b.category, {
+            name: b.category,
+            amount: b.spent,
+            color: CATEGORY_COLORS[b.category] || "#6B7280",
+            emoji: CATEGORY_ICONS[b.category] || "📦",
+          });
+        }
       }
     }
     const totalSpent = Array.from(categoryMap.values()).reduce((s, c) => s + c.amount, 0);
@@ -340,7 +396,7 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
         ...cat,
         percentage: totalSpent > 0 ? calcPercentage(cat.amount, totalSpent) : 0,
       }));
-  }, [expenseBudgets]);
+  }, [expenseBudgets, viewingCurrentMonth, spendingIncome]);
 
   const totalSpentOnCategories = expenseByCategory.reduce((s, c) => s + c.amount, 0);
 
@@ -426,35 +482,39 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
   // Only LOAN payments create actual "Deudas" expense transactions, and those are
   // measured separately in the Health Score as monthlyDebtPayments.
   // Including "Deudas" here would double-count: once in the purchase category, once here.
-  const FIXED_CATEGORIES = new Set(["Vivienda", "Servicios", "Suscripciones"]);
+  const fixedExpenses = useMemo(() => {
+    if (actualPeriod) return actualPeriod.fixedExpenses;
+    return expenseBudgets
+      .filter((b) => FIXED_EXPENSE_CATEGORIES.has(b.category))
+      .reduce((sum, b) => sum + Number(b.spent), 0);
+  }, [expenseBudgets, actualPeriod]);
 
-  const fixedExpenses = useMemo(() =>
-    expenseBudgets
-      .filter((b) => FIXED_CATEGORIES.has(b.category))
-      .reduce((sum, b) => sum + Number(b.spent), 0),
-    [expenseBudgets]
-  );
-
-  const variableExpenses = useMemo(() =>
-    expenseBudgets
-      .filter((b) => !FIXED_CATEGORIES.has(b.category) && b.category !== "Deudas")
-      .reduce((sum, b) => sum + Number(b.spent), 0),
-    [expenseBudgets]
-  );
+  const variableExpenses = useMemo(() => {
+    if (actualPeriod) return actualPeriod.variableExpenses;
+    return expenseBudgets
+      .filter((b) => !FIXED_EXPENSE_CATEGORIES.has(b.category) && b.category !== "Deudas")
+      .reduce((sum, b) => sum + Number(b.spent), 0);
+  }, [expenseBudgets, actualPeriod]);
 
   // ── Monthly debt payments (loan payments only) ──
   // CC purchases are already counted in their own budget categories via installments.
   // Loan payments create "expense" transactions with category "Deudas".
   // We extract this separately so the Health Score can use livingExpenses (without loan payments)
   // for the Savings Ratio, and include them for the Runway Days calculation.
-  const monthlyDebtPayments = useMemo(() =>
-    expenseBudgets
+  const monthlyDebtPayments = useMemo(() => {
+    if (actualPeriod) return actualPeriod.debtPayments;
+    return expenseBudgets
       .filter((b) => b.category === "Deudas")
-      .reduce((sum, b) => sum + Number(b.spent), 0),
-    [expenseBudgets]
-  );
+      .reduce((sum, b) => sum + Number(b.spent), 0);
+  }, [expenseBudgets, actualPeriod]);
 
   const waterfallInitialBalance = useMemo(() => {
+    // El período actual arranca del saldo real de hoy menos lo que entró y
+    // salió en el período. Antes se usaba la suma corrida de los 11 meses
+    // anteriores del resumen mensual, que no es el saldo de ninguna cuenta.
+    if (actualPeriod) {
+      return periodInitialBalance(totalBalanceAll, actualPeriod.balance);
+    }
     if (!monthlySummary?.historical || monthlySummary.historical.length < 2) return 0;
     // Find the previous month's ending balance
     const selectedIdx = monthlySummary.historical.findIndex(
@@ -465,7 +525,7 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
     }
     // If the selected month is the first in history or not found, use 0
     return 0;
-  }, [monthlySummary, selectedMonthKey]);
+  }, [monthlySummary, selectedMonthKey, actualPeriod, totalBalanceAll]);
 
   // Format month label for charts
   const formatMonthLabel = (monthStr: string) => {
@@ -1296,4 +1356,3 @@ export function FinanceOverview({ mode = "summary" }: { mode?: OverviewMode } = 
     </>
   );
 }
-

@@ -167,18 +167,22 @@ export function FormField({
   htmlFor,
   hint,
   error,
+  required,
   children,
 }: {
   label: string;
   htmlFor?: string;
   hint?: string;
   error?: string | null;
+  /** Marca el campo como obligatorio con asterisco visible. */
+  required?: boolean;
   children: ReactNode;
 }) {
   return (
     <div className="space-y-1.5">
       <label htmlFor={htmlFor} className="text-xs font-semibold text-gray-700 dark:text-gray-300">
         {label}
+        {required && <span className="ml-0.5 text-rose-500" aria-hidden="true">*</span>}
       </label>
       {children}
       {error ? (

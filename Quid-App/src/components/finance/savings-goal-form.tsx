@@ -16,6 +16,10 @@ import {
 import { formatCurrency } from '@/lib/format'
 import { apiFetch, toColombiaDateString } from '@/lib/api'
 import type { SubAccount, Account, CDT } from '@/lib/types'
+import {
+  missingFieldsMessage,
+  missingRequiredFields,
+} from '@/lib/forms/required-fields'
 
 interface LinkedAccountItem {
   accountId: string
@@ -95,6 +99,15 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
 
   // ─── Computed: Monthly Quota ─────────────────────────────────────────────────
   const targetNum = parseFloat(targetAmount) || 0
+
+  const missingGoalLabels = missingRequiredFields([
+    { label: 'Nombre de la meta', missing: !name.trim() },
+    { label: 'Monto objetivo', missing: targetNum <= 0 },
+    { label: 'Fecha límite', missing: !deadline },
+    { label: 'Cuenta origen', missing: !sourceAccountId },
+    { label: 'Cuenta destino', missing: !destinationAccountId },
+  ])
+  const missingGoalMessage = missingFieldsMessage(missingGoalLabels)
   const monthsRemaining = deadline
     ? Math.max(1, Math.ceil(
         (new Date(deadline).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24 * 30)
@@ -471,7 +484,7 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
         <DialogBody className="space-y-5">
             {/* ─── Nombre ─────────────────────────────────────────────────────── */}
             <div className="space-y-1.5">
-              <Label className="text-sm font-medium">Nombre de la meta</Label>
+              <Label className="text-sm font-medium">Nombre de la meta <span className="text-rose-500" aria-hidden="true">*</span></Label>
               <Input
                 placeholder="Ej: Mi estudio, Vacaciones, Carro..."
                 value={name}
@@ -483,7 +496,7 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
 
             {/* ─── Monto objetivo ──────────────────────────────────────────────── */}
             <div className="space-y-1.5">
-              <Label className="text-sm font-medium">Monto objetivo</Label>
+              <Label className="text-sm font-medium">Monto objetivo <span className="text-rose-500" aria-hidden="true">*</span></Label>
               <CurrencyInput
                 showPrefix
                 placeholder="0"
@@ -496,7 +509,7 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
 
             {/* ─── Fecha límite ────────────────────────────────────────────────── */}
             <div className="space-y-1.5">
-              <Label className="text-sm font-medium">Fecha límite</Label>
+              <Label className="text-sm font-medium">Fecha límite <span className="text-rose-500" aria-hidden="true">*</span></Label>
               <div className="relative">
                 <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -882,7 +895,7 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Origen (sale)</Label>
+                  <Label className="text-xs text-muted-foreground">Origen (sale) <span className="text-rose-500" aria-hidden="true">*</span></Label>
                   <Select value={sourceAccountId} onValueChange={setSourceAccountId}>
                     <SelectTrigger className={errors.sourceAccountId ? 'border-red-400' : ''}>
                       <SelectValue placeholder="De dónde..." />
@@ -899,7 +912,7 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
                 </div>
 
                 <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Destino (entra)</Label>
+                  <Label className="text-xs text-muted-foreground">Destino (entra) <span className="text-rose-500" aria-hidden="true">*</span></Label>
                   <Select value={destinationAccountId} onValueChange={setDestinationAccountId}>
                     <SelectTrigger className={errors.destinationAccountId ? 'border-red-400' : ''}>
                       <SelectValue placeholder="A dónde..." />
@@ -995,6 +1008,11 @@ export function SavingsGoalForm({ open, onOpenChange, editingGoal, initialGoal, 
           </DialogBody>
 
           <DialogStickyFooter>
+            {missingGoalMessage && (
+              <p className="mb-2 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                {missingGoalMessage}
+              </p>
+            )}
             <div className="flex gap-3">
               <Button
                 variant="outline"

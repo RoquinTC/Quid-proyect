@@ -6,6 +6,7 @@ import { verifyEntityOwnership } from '@/lib/auth-guards'
 import { getColombiaTodayString, createColombiaDate } from '@/lib/api'
 import { toNumber } from '@/lib/decimal-serializer'
 import { validateBody, savingsCreateSchema } from '@/lib/validations'
+import { syncSavingsBudget } from '@/lib/savings-budget-sync'
 
 // GET /api/savings — list savings goals for authenticated user
 export async function GET() {
@@ -14,6 +15,10 @@ export async function GET() {
     if (!session?.user?.id) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
+
+    // Recalcula el saldo de cada meta con sus cuentas y CDT activos antes de
+    // listar: así un CDT ya vinculado se refleja sin esperar un aporte manual.
+    await syncSavingsBudget(session.user.id)
 
     const goals = await db.savingsGoal.findMany({
       where: { userId: session.user.id },

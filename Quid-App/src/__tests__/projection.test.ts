@@ -126,6 +126,26 @@ describe("cuotas de deuda en la proyección (F-59)", () => {
     expect(installmentTotal(base)).toBeCloseTo(200_133.94, 2);
   });
 
+  it("una cuota guardada en 0 usa el capital programado de la compra (F-66)", () => {
+    // Caso real: compra de 600.000 en 6 cuotas con installmentAmount = 0.
+    const legacy = {
+      ...base,
+      id: "legacy",
+      description: "Televisor",
+      debtName: "Tarjeta Visa",
+      totalAmount: 600_000,
+      installmentAmount: 0,
+      interestAmount: null,
+      otherChargesAmount: null,
+      totalInstallments: 6,
+      nextPaymentDate: new Date(2026, 11, 7),
+    };
+    expect(installmentTotal(legacy)).toBe(100_000);
+    const events = installmentEvents([legacy], from, to);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events[0].amount).toBe(100_000);
+  });
+
   it("una cuota del mes entra como gasto en su fecha", () => {
     const events = installmentEvents([{ ...base, totalInstallments: 1 }], from, to);
     expect(events).toHaveLength(1);

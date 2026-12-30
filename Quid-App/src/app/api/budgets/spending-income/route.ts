@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getColombiaNow } from "@/lib/api";
 import { getBudgetPeriod } from "@/lib/holidays";
 import { toNumber } from "@/lib/decimal-serializer";
+import { isSavingsFlowContribution } from "@/lib/finance/savings-budget";
 
 /**
  * GET /api/budgets/spending-income
@@ -88,6 +89,30 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    // ── Source 3: Aportes a metas sin cuenta de origen ──
+    // Un aporte hecho desde una cuenta ya crea una transacción de gasto
+    // (categoría Ahorros) y se cuenta en Source 1. Los aportes sin cuenta no
+    // dejan transacción; sin leerlos acá, el gráfico y el presupuesto de
+    // Ahorros no coincidirían. Las fotos por vincular cuentas y los traslados
+    // de CDT se excluyen porque no son aportes del período.
+    const savingsContributions = await db.savingsContribution.findMany({
+      where: {
+        goal: { userId },
+        date: { gte: periodStart, lt: new Date(periodEnd.getTime() + 24 * 60 * 60 * 1000) },
+        accountId: null,
+      },
+      select: {
+        amount: true,
+        date: true,
+        description: true,
+        goal: { select: { name: true } },
+      },
+    });
+    const periodContributions = savingsContributions.filter(
+      (row) =>
+        isSavingsFlowContribution(row.description) && toNumber(row.amount) > 0
+    );
+
     // ── Build daily data ──
     // Group by date string (YYYY-MM-DD)
     const dailyMap = new Map<string, { income: number; expense: number }>();
@@ -132,6 +157,16 @@ export async function GET(req: NextRequest) {
       totalExpense += toNumber(inst.installmentAmount);
     }
 
+    // Aportes a metas sin cuenta de origen: gasto del período en Ahorros.
+    for (const contribution of periodContributions) {
+      const dateStr = new Date(contribution.date).toISOString().split("T")[0];
+      const existingDay = dailyMap.get(dateStr);
+      if (!existingDay) continue;
+      const amount = toNumber(contribution.amount);
+      existingDay.expense += amount;
+      totalExpense += amount;
+    }
+
     // Convert to array sorted by date
     const dailyData = Array.from(dailyMap.entries())
       .map(([date, data]) => ({ date, ...data }))
@@ -165,6 +200,20 @@ export async function GET(req: NextRequest) {
         categoryMap.set(key, { category: cat, subCategory: sub, amount: 0, type: "expense" });
       }
       categoryMap.get(key)!.amount += toNumber(inst.installmentAmount);
+    }
+
+    for (const contribution of periodContributions) {
+      const sub = contribution.goal.name || null;
+      const key = `expense::Ahorros::${sub || ""}`;
+      if (!categoryMap.has(key)) {
+        categoryMap.set(key, {
+          category: "Ahorros",
+          subCategory: sub,
+          amount: 0,
+          type: "expense",
+        });
+      }
+      categoryMap.get(key)!.amount += toNumber(contribution.amount);
     }
 
     const categoryBreakdown = Array.from(categoryMap.values())
