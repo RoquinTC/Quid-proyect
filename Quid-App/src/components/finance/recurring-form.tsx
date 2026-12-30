@@ -386,6 +386,8 @@ export function RecurringForm({
     !!destinationAccountId &&
     sourceAccountId === destinationAccountId &&
     normalizeSubAccountId(sourceSubAccountId) === normalizeSubAccountId(destinationSubAccountId);
+  const sameBiweeklyDay =
+    frequency === "biweekly" && biweeklyDay1 === biweeklyDay2;
 
   const buildPayload = (overrideAmount: number, overrideScheduledDate: string) => {
     const finalCategory = useCustomCategory ? customCategory : category;
@@ -453,6 +455,8 @@ export function RecurringForm({
     if (frequency === "biweekly") {
       if (!biweeklyAmount1 || parseFloat(biweeklyAmount1) <= 0) return;
       if (!biweeklyAmount2 || parseFloat(biweeklyAmount2) <= 0) return;
+      // Dos quincenas en el mismo día crearían dos pendientes iguales.
+      if (sameBiweeklyDay) return;
     } else if (frequency === "weekly") {
       if (!weeklyAmount || parseFloat(weeklyAmount) <= 0) return;
     } else {
@@ -651,6 +655,11 @@ export function RecurringForm({
               {((parseFloat(biweeklyAmount1) || 0) + (parseFloat(biweeklyAmount2) || 0)) > 0 && (
                 <p className="text-xs text-gray-400 pt-1 border-t border-gray-200 dark:border-gray-700">
                   Total mensual: <span className="font-semibold text-gray-600 dark:text-gray-300">{formatCurrency((parseFloat(biweeklyAmount1) || 0) + (parseFloat(biweeklyAmount2) || 0))}</span>
+                </p>
+              )}
+              {sameBiweeklyDay && (
+                <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                  Las dos quincenas deben ser en días distintos.
                 </p>
               )}
             </div>
@@ -1222,7 +1231,7 @@ export function RecurringForm({
           )}
         </DialogBody>
         <DialogStickyFooter>
-          <Button onClick={handleSubmit} disabled={loading || !description || (frequency === "biweekly" ? (!biweeklyAmount1 || parseFloat(biweeklyAmount1) <= 0 || !biweeklyAmount2 || parseFloat(biweeklyAmount2) <= 0) : frequency === "weekly" ? (!weeklyAmount || parseFloat(weeklyAmount) <= 0) : (!amount || parseFloat(amount) <= 0 || !scheduledDate)) || (paymentType === "transfer" && (!sourceAccountId || !destinationAccountId || isSameTransferTarget)) || (paymentType === "income" && !sourceAccountId)} className="w-full rounded-xl" style={scheme.gradientStyle}>
+          <Button onClick={handleSubmit} disabled={loading || !description || sameBiweeklyDay || (frequency === "biweekly" ? (!biweeklyAmount1 || parseFloat(biweeklyAmount1) <= 0 || !biweeklyAmount2 || parseFloat(biweeklyAmount2) <= 0) : frequency === "weekly" ? (!weeklyAmount || parseFloat(weeklyAmount) <= 0) : (!amount || parseFloat(amount) <= 0 || !scheduledDate)) || (paymentType === "transfer" && (!sourceAccountId || !destinationAccountId || isSameTransferTarget)) || (paymentType === "income" && !sourceAccountId)} className="w-full rounded-xl" style={scheme.gradientStyle}>
             {loading ? <Loader2 className="size-4 animate-spin mr-2" /> : null}
             {isEditing ? "Guardar Cambios" : "Crear Pago Recurrente"}
           </Button>

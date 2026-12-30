@@ -68,6 +68,29 @@ export function toDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * F-67 · Clave de negocio de una fecha guardada en base.
+ *
+ * Las fechas de un pago son un DÍA, no un instante. Históricamente algunas
+ * filas se guardaron con `new Date("YYYY-MM-DD")` (medianoche UTC) y otras con
+ * medianoche de Colombia (05:00Z). Leerlas con los getters locales convertía
+ * la medianoche UTC en el día anterior en Bogotá: un gasto del 5 de enero se
+ * pintaba el 4. Para ambos formatos la fecha UTC es el día correcto; para
+ * fechas con hora real (p. ej. cuotas al mediodía) se usa la fecha de Colombia.
+ */
+export function toBusinessDateKey(value: Date | string): string {
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  const iso = date.toISOString();
+  if (
+    iso.endsWith("T00:00:00.000Z") ||
+    iso.endsWith("T05:00:00.000Z")
+  ) {
+    return iso.slice(0, 10);
+  }
+  return date.toLocaleDateString("sv-SE", { timeZone: "America/Bogota" });
+}
+
 /** Convierte "YYYY-MM-DD" a fecha local (evita el corrimiento de UTC). */
 export function fromDateKey(key: string): Date {
   const [y, m, d] = key.split("-").map(Number);

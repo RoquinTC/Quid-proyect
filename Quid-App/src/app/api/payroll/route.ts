@@ -6,6 +6,7 @@ import { adjustToBusinessDay, clampDayToMonth } from "@/lib/holidays";
 import { verifyEntityOwnership } from "@/lib/auth-guards";
 import { validateBody, payrollCreateSchema } from "@/lib/validations";
 import { ensureSeries } from "@/lib/recurring/series";
+import { recurringDateKey } from "@/lib/recurring/regeneration";
 
 interface ScheduleItem {
   day?: number;       // Day of month (1-31) for monthly/biweekly
@@ -123,6 +124,9 @@ export async function POST(req: NextRequest) {
     // Generate recurring payments for the current and next month
     const now = new Date();
     const createdPayments: CreatedRecurringPayment[] = [];
+    // F-67 · dos días de nómina pueden caer en la misma fecha (p. ej. 30 y 31
+    // en un mes de 30 días). Se crea una sola ocurrencia por día.
+    const seenDateKeys = new Set<string>();
 
     if (frequency === "monthly") {
       // One payment per month
@@ -148,6 +152,10 @@ export async function POST(req: NextRequest) {
         if (adjustFlag) {
           scheduledDate = adjustToBusinessDay(scheduledDate, businessDayDirection as "before" | "after", true);
         }
+
+        const dateKey = recurringDateKey(scheduledDate);
+        if (seenDateKeys.has(dateKey)) continue;
+        seenDateKeys.add(dateKey);
 
         const payment = await db.recurringPayment.create({
           data: {
@@ -196,6 +204,10 @@ export async function POST(req: NextRequest) {
           if (adjustFlag) {
             scheduledDate = adjustToBusinessDay(scheduledDate, businessDayDirection as "before" | "after", true);
           }
+
+          const dateKey = recurringDateKey(scheduledDate);
+          if (seenDateKeys.has(dateKey)) continue;
+          seenDateKeys.add(dateKey);
 
           const payment = await db.recurringPayment.create({
             data: {
@@ -247,6 +259,10 @@ export async function POST(req: NextRequest) {
             if (adjustFlag) {
               scheduledDate = adjustToBusinessDay(scheduledDate, businessDayDirection as "before" | "after", true);
             }
+
+            const dateKey = recurringDateKey(scheduledDate);
+            if (seenDateKeys.has(dateKey)) continue;
+            seenDateKeys.add(dateKey);
 
             const payment = await db.recurringPayment.create({
               data: {

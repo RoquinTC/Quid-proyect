@@ -3,6 +3,7 @@ import {
   recurringDateKey,
   isCancelledDate,
   getCancelledDateKeys,
+  hasPendingOccurrenceOnDate,
 } from "@/lib/recurring/regeneration";
 
 describe("recurringDateKey", () => {
@@ -79,5 +80,37 @@ describe("getCancelledDateKeys", () => {
     const client = { recurringPayment: { findMany: vi.fn().mockResolvedValue([]) } };
     const keys = await getCancelledDateKeys(client, { payrollGroupId: "g1" });
     expect(keys.size).toBe(0);
+  });
+});
+
+describe("F-67 · no duplicar la siguiente ocurrencia pendiente", () => {
+  it("detecta que la quincena ya está pendiente el mismo día", () => {
+    const pending = [
+      { scheduledDate: new Date("2027-01-08T05:00:00.000Z") },
+      { scheduledDate: new Date("2027-01-25T05:00:00.000Z") },
+    ];
+    expect(
+      hasPendingOccurrenceOnDate(pending, new Date("2027-01-08T05:00:00.000Z"))
+    ).toBe(true);
+  });
+
+  it("trata como el mismo día medianoche UTC y medianoche de Colombia", () => {
+    const pending = [{ scheduledDate: new Date("2027-01-08T00:00:00.000Z") }];
+    expect(
+      hasPendingOccurrenceOnDate(pending, new Date("2027-01-08T05:00:00.000Z"))
+    ).toBe(true);
+  });
+
+  it("un día distinto no bloquea la ocurrencia", () => {
+    const pending = [{ scheduledDate: new Date("2027-01-25T05:00:00.000Z") }];
+    expect(
+      hasPendingOccurrenceOnDate(pending, new Date("2027-02-10T05:00:00.000Z"))
+    ).toBe(false);
+  });
+
+  it("lista vacía nunca marca duplicado", () => {
+    expect(
+      hasPendingOccurrenceOnDate([], new Date("2027-01-08T05:00:00.000Z"))
+    ).toBe(false);
   });
 });

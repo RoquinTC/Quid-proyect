@@ -6,6 +6,7 @@ import { verifyEntityMutationAccess } from "@/lib/auth-guards";
 import { validateBody, recurringCreateSchema } from "@/lib/validations";
 import type { Prisma } from "@prisma/client";
 import { createSeries } from "@/lib/recurring/series";
+import { createColombiaDate } from "@/lib/api";
 
 type DestinationAccount =
   | Prisma.AccountGetPayload<{
@@ -15,6 +16,12 @@ type DestinationAccount =
 
 function normalizeSubAccountId(value: string | null | undefined) {
   return value && value !== "none" && value !== "__none__" ? value : null;
+}
+
+/** F-67 · Una fecha sin hora es un día de Colombia, no medianoche UTC. */
+function parseScheduledDate(value: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return createColombiaDate(value);
+  return new Date(value);
 }
 
 export async function GET() {
@@ -209,7 +216,7 @@ export async function POST(req: NextRequest) {
         destinationSubAccountId,
         category: category || null,
         subCategory: subCategory || null,
-        scheduledDate: new Date(scheduledDate),
+        scheduledDate: parseScheduledDate(scheduledDate),
         frequency: frequency || "monthly",
         notes: notes || null,
         isRecurring: isRecurring !== undefined ? isRecurring : true,

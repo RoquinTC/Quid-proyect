@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Sheet,
   SheetContent,
@@ -44,6 +44,11 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
   const [purchaseDate, setPurchaseDate] = useState(getColombiaTodayString());
   const [accountId, setAccountId] = useState("");
   const [subAccountId, setSubAccountId] = useState("");
+  // F-67 · El selector nativo es la fuente visible del valor al enviar. En
+  // algunos WebViews el evento de cambio puede no reflejarse en el estado de
+  // React; leer también la ref evita crear la compra con accountId null.
+  const accountSelectRef = useRef<HTMLSelectElement>(null);
+  const subAccountSelectRef = useRef<HTMLSelectElement>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
 
   // Category fields
@@ -111,6 +116,10 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
     setLoading(true);
     try {
       const finalCategory = useCustomCategory ? customCategory : category;
+      const visibleAccountId = accountSelectRef.current?.value || "";
+      const accountIdToSave = visibleAccountId || accountId;
+      const visibleSubAccountId = subAccountSelectRef.current?.value || "";
+      const subAccountIdToSave = visibleSubAccountId || subAccountId;
 
       // F-43 · Guardar la categoría nueva para que quede seleccionable a futuro.
       if (useCustomCategory) {
@@ -126,8 +135,8 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
             totalAmount: parseFloat(totalAmount),
             totalInstallments: parseInt(totalInstallments),
             purchaseDate,
-            accountId: accountId || null,
-            subAccountId: subAccountId || null,
+            accountId: accountIdToSave || null,
+            subAccountId: subAccountIdToSave || null,
             category: finalCategory || null,
             subCategory: subCategory || null,
           }),
@@ -141,8 +150,8 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
             totalAmount: parseFloat(totalAmount),
             totalInstallments: parseInt(totalInstallments),
             purchaseDate,
-            accountId: accountId || null,
-            subAccountId: subAccountId || null,
+            accountId: accountIdToSave || null,
+            subAccountId: subAccountIdToSave || null,
             category: finalCategory || null,
             subCategory: subCategory || null,
           }),
@@ -393,9 +402,14 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
           <div className="space-y-2">
             <Label>Cuenta para pagar las cuotas</Label>
             <select
+              ref={accountSelectRef}
               value={accountId}
               onChange={(e) => {
                 setAccountId(e.target.value);
+                setSubAccountId("");
+              }}
+              onInput={(e) => {
+                setAccountId((e.target as HTMLSelectElement).value);
                 setSubAccountId("");
               }}
               className="w-full h-10 rounded-xl border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -414,8 +428,10 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
             <div className="space-y-2">
               <Label>Subcuenta (opcional)</Label>
               <select
+                ref={subAccountSelectRef}
                 value={subAccountId}
                 onChange={(e) => setSubAccountId(e.target.value)}
+                onInput={(e) => setSubAccountId((e.target as HTMLSelectElement).value)}
                 className="w-full h-10 rounded-xl border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <option value="">Toda la cuenta</option>

@@ -1,6 +1,19 @@
 {
-  "currentVersion": "1.1.84",
+  "currentVersion": "1.1.85",
   "releases": [
+    {
+      "version": "1.1.85",
+      "date": "2026-12-30",
+      "title": "Quid 1.1.85",
+      "changes": [
+        "Proyección más simple: un solo 'Disponible hoy' y una línea de tiempo por día con neto y saldo acumulado",
+        "La proyección respeta el horizonte de 30, 60 o 90 días y ya no mezcla respuestas viejas",
+        "Las fechas de pagos y cuotas ya no se corren un día (medianoche UTC y hora Colombia se leen como el mismo día)",
+        "La compra en cuotas guarda la cuenta de pago aunque el selector no dispare el evento de React",
+        "Confirmar un recurrente ya no duplica la siguiente quincena pendiente del mismo día",
+        "Eliminar una serie o un recurrente solo cancela fechas posteriores; los duplicados del mismo día no se borran por error"
+      ]
+    },
     {
       "version": "1.1.84",
       "date": "2026-12-30",

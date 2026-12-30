@@ -11,6 +11,8 @@ import { validateBody, recurringConfirmSchema } from "@/lib/validations";
 import { createColombiaDate, getColombiaTodayString } from "@/lib/api";
 import { applyBalanceDelta } from "@/lib/finance-ledger";
 import { getCreditCardNextPaymentDate } from "@/lib/credit-card-cycle";
+import { hasPendingOccurrenceOnDate } from "@/lib/recurring/regeneration";
+import { fromDateKey, toBusinessDateKey } from "@/lib/finance/projection";
 
 function normalizeSubAccountId(value: string | null | undefined) {
   return value && value !== "none" && value !== "__none__" ? value : null;
@@ -527,7 +529,11 @@ export async function POST(
           ? await tx.recurringSeries.findUnique({ where: { id: payment.seriesId } })
           : null;
 
-        const nextDate = getNextScheduledDate(payment.scheduledDate, payment.frequency, payment.customDays);
+        // La ocurrencia puede estar guardada a medianoche UTC o de Colombia.
+        // Para calcular la siguiente fecha se usa el día de negocio, no los
+        // getters locales de un instante que puede ser el día anterior.
+        const scheduledBase = fromDateKey(toBusinessDateKey(payment.scheduledDate));
+        const nextDate = getNextScheduledDate(scheduledBase, payment.frequency, payment.customDays);
         const defPeriodAmounts = seriesDef?.periodAmounts ?? payment.periodAmounts;
 
         let nextAmount = seriesDef?.amount ?? payment.amount;
@@ -550,37 +556,56 @@ export async function POST(
           } catch { /* use current amount */ }
         }
 
-        await tx.recurringPayment.create({
-          data: {
-            userId: userId,
-            // F-28 · Campos tomados de la DEFINICIÓN cuando existe.
-            description: seriesDef?.description ?? payment.description,
-            amount: nextAmount,
-            type: seriesDef?.type ?? payment.type,
-            accountId: seriesDef?.accountId ?? payment.accountId,
-            subAccountId: sourceSubAccountId,
-            debtId: seriesDef?.debtId ?? payment.debtId,
-            destinationAccountId:
-              effectiveDestAccountId ||
-              seriesDef?.destinationAccountId ||
-              payment.destinationAccountId,
-            destinationSubAccountId: effectiveDestSubAccountId,
-            category: seriesDef?.category ?? payment.category,
-            subCategory: seriesDef?.subCategory ?? payment.subCategory,
-            scheduledDate: nextDate,
-            frequency: seriesDef?.frequency ?? payment.frequency,
-            customDays: seriesDef?.customDays ?? payment.customDays,
-            periodAmounts: defPeriodAmounts,
-            notes: seriesDef?.notes ?? payment.notes,
-            isRecurring: true,
-            status: "pending",
-            payrollGroupId: payment.payrollGroupId || null,
-            savingsGoalId: payment.savingsGoalId || null,
-            // Hereda la identidad de la serie. Fallback al id actual para
-            // ocurrencias antiguas que aún no tienen seriesId.
-            seriesId: payment.seriesId || payment.id,
-          },
-        });
+        // Si la serie/grupo ya tiene una ocurrencia pendiente para ese día
+        // (p. ej. la nómina pre-generó los próximos meses), no se duplica.
+        const seriesFilters: Array<Record<string, string>> = [];
+        if (payment.seriesId) seriesFilters.push({ seriesId: payment.seriesId });
+        if (payment.payrollGroupId) seriesFilters.push({ payrollGroupId: payment.payrollGroupId });
+        const pendingSameSeries =
+          seriesFilters.length > 0
+            ? await tx.recurringPayment.findMany({
+                where: {
+                  userId,
+                  status: "pending",
+                  OR: seriesFilters,
+                },
+                select: { scheduledDate: true },
+              })
+            : [];
+
+        if (!hasPendingOccurrenceOnDate(pendingSameSeries, nextDate)) {
+          await tx.recurringPayment.create({
+            data: {
+              userId: userId,
+              // F-28 · Campos tomados de la DEFINICIÓN cuando existe.
+              description: seriesDef?.description ?? payment.description,
+              amount: nextAmount,
+              type: seriesDef?.type ?? payment.type,
+              accountId: seriesDef?.accountId ?? payment.accountId,
+              subAccountId: sourceSubAccountId,
+              debtId: seriesDef?.debtId ?? payment.debtId,
+              destinationAccountId:
+                effectiveDestAccountId ||
+                seriesDef?.destinationAccountId ||
+                payment.destinationAccountId,
+              destinationSubAccountId: effectiveDestSubAccountId,
+              category: seriesDef?.category ?? payment.category,
+              subCategory: seriesDef?.subCategory ?? payment.subCategory,
+              scheduledDate: nextDate,
+              frequency: seriesDef?.frequency ?? payment.frequency,
+              customDays: seriesDef?.customDays ?? payment.customDays,
+              periodAmounts: defPeriodAmounts,
+              notes: seriesDef?.notes ?? payment.notes,
+              isRecurring: true,
+              status: "pending",
+              payrollGroupId: payment.payrollGroupId || null,
+              savingsGoalId: payment.savingsGoalId || null,
+              // Hereda la identidad de la serie. Fallback al id actual para
+              // ocurrencias antiguas que aún no tienen seriesId.
+              seriesId: payment.seriesId || payment.id,
+            },
+          });
+        }
       }
     });
 

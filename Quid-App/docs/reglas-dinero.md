@@ -112,25 +112,58 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
 
 ---
 
-## 8b. La proyección del saldo (F-41, F-65)
+## 8b. La proyección del saldo (F-41, F-65, F-67)
 
-- Parte del **disponible** de hoy: cuentas y bolsillos **no apartados** (mismo
-  criterio que `balanceBreakdown`). Las tarjetas de crédito nunca son dinero.
+- **Vista (F-67)**: un solo número —**Disponible hoy**— y una línea de tiempo
+  con un renglón por día con movimiento. Cada renglón agrupa los eventos de ese
+  día, muestra el **neto** (`+ entra` / `− sale`) y el acumulado
+  **“Quedas en $X”**. El titular es “No queda en negativo en los próximos N
+  días” o, si hay déficit, la fecha del **primer día en negativo**. Se
+  acabaron los KPIs repetidos, el desglose por cuenta y los mínimos por
+  cuenta.
+- La vista consume **solo `startBalance` y `days`**, que son el bloque
+  **disponible** (cuentas y bolsillos no apartados, mismo criterio que
+  `balanceBreakdown`; las tarjetas de crédito nunca son dinero). Los
+  movimientos de cuentas o bolsillos **apartados** no tocan este total: se
+  calculan en `apartado`/`total`/`buckets`, pero la vista simple no los pinta.
+  La nota al pie lo aclara.
+- **Horizonte**: 30, 60 o 90 días. La API filtra por **día de negocio** dentro
+  de `[hoy, hoy + days − 1]` y devuelve `horizonDays`; la vista ignora
+  respuestas viejas (`requestIdRef`) y pide `cache: "no-store"` para que un
+  cambio rápido 30 → 60 no deje la data anterior.
+- **Fechas (F-67)**: una fecha de pago es un **día**, no un instante.
+  `toBusinessDateKey()` trata `00:00Z` (medianoche UTC, filas viejas) y
+  `05:00Z` (medianoche de Colombia) como el mismo día; una fecha con hora real
+  se lee en hora de Bogotá. La ventana de consulta usa ±1 día de margen y el
+  filtro real se hace por clave de día; las cuotas normalizan su
+  `nextPaymentDate` con el mismo criterio.
 - Cada pago se descuenta de la **cuenta o bolsillo que tiene asignado** (cuota
   de deuda → cuenta de la cuota o de la deuda; pago recurrente → su cuenta; en
-  transferencias sale del origen y entra al destino).
-- Lo que se paga desde una cuenta o bolsillo **apartado** no toca el
-  disponible: se proyecta en el bloque **apartado**, con sus propios pagos.
-- Un pago **sin cuenta asignada** se descuenta del disponible (conservador).
-- El motor es `lib/finance/projection.ts` (`buildProjectionBuckets` +
-  `buildAccountProjection`). La UI muestra el desglose por cuenta/bolsillo y
-  avisa si una cuenta concreta se queda en negativo (hay que pasarle plata).
+  transferencias sale del origen y entra al destino). Un pago **sin cuenta
+  asignada** se descuenta del disponible (conservador).
+- El motor sigue siendo `lib/finance/projection.ts` (`buildProjectionBuckets`
+  + `buildAccountProjection`); la línea de tiempo se arma con funciones puras
+  en `lib/finance/projection-timeline.ts` (`buildProjectionTimeline`,
+  `firstNegativeDay`, `eventDelta`) y está probada.
 - No se inventan ingresos futuros: solo entran los pagos programados que ya
   existen.
 - Si una cuota vieja quedó guardada con `installmentAmount = 0` (por ejemplo,
   después de reversar un pago), se usa el capital programado de la compra
   (`totalAmount / totalInstallments`, vía `getScheduledCapital`) para que la
   proyección no la ignore.
+- **Cuenta de pago de una compra en cuotas**: la API
+  `/api/debts/[id]/installments` sí guarda `accountId`/`subAccountId`; el
+  formulario se reforzó para leer el valor visible del `<select>` (ref + DOM)
+  al enviar, además del estado de React. Una compra ya creada con
+  `accountId = null` no se corrige sola: hay que editarla y elegir la cuenta.
+- **Duplicados de pendientes (F-67)**: al confirmar una ocurrencia, la
+  siguiente solo se crea si no hay ya una pendiente en el **mismo día de
+  negocio** dentro de la misma serie o grupo de nómina
+  (`hasPendingOccurrenceOnDate`). La nómina y los recurrentes deduplican por
+  día al generar; al eliminar una serie (“esta y las futuras”) solo se
+  cancelan fechas **posteriores** por clave de día, así que un duplicado real
+  del mismo día no se borra junto con la elegida. El formulario impide dos
+  quincenas en el mismo día.
 
 ## 8c. Ingresos y gastos del período (F-66)
 

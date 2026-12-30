@@ -613,6 +613,47 @@ lugar. Tests: `finance-projection-buckets.test.ts` (10).
   `savings-cdt-sync` (rutas con base local), `ui-bugfixes` y caso F-66 en
   `projection`.
 
+**F-67 · proyección simple y cuatro bugs de fechas/recurrentes (hecho 2026-12-30)**:
+- **Rediseño de Proyección** (`components/finance/projection-view.tsx`): un
+  solo número (**Disponible hoy**) y una **línea de tiempo** con un renglón
+  por día con movimiento. Cada renglón agrupa los eventos del día, muestra el
+  neto y el acumulado “Quedas en $X”. Titular: “No queda en negativo en los
+  próximos N días” o la fecha del primer día en negativo. Se eliminaron los
+  KPIs repetidos, el desglose por cuenta, los mínimos por cuenta y el bloque
+  Apartado. Usa **solo** `startBalance` y `days` (disponible): lo apartado se
+  calcula en la API pero no se pinta; la nota al pie lo aclara. Funciones
+  puras en `lib/finance/projection-timeline.ts` con pruebas.
+- **Horizonte 30/60/90**: la API filtra por día de negocio dentro de
+  `[hoy, hoy + days − 1]` y devuelve `horizonDays`. La vista descarta
+  respuestas viejas (`requestIdRef`) y pide `cache: "no-store"`; muestra
+  skeleton mientras carga.
+- **Fechas sin corrimiento**: `toBusinessDateKey()` en `lib/finance/projection.ts`
+  trata `00:00Z` y `05:00Z` como el mismo día (medianoche UTC vs medianoche de
+  Colombia) y lee fechas con hora real en Bogotá. La ruta de proyección usa
+  margen de ±1 día al consultar y filtra por clave de día; las cuotas
+  normalizan su `nextPaymentDate`. `recurringDateKey()` usa el mismo criterio.
+  Los POST/PUT de recurrentes guardan fechas sin hora con `createColombiaDate`
+  (05:00Z), no con `new Date("YYYY-MM-DD")` (00:00Z).
+- **Cuota en compra guardaba `accountId = null`**: la API
+  `/api/debts/[id]/installments` sí lo guarda; el formulario
+  (`installment-form.tsx`) ahora lee también el valor visible del `<select>`
+  (ref + `onInput`) al enviar. Una compra ya creada sin cuenta no se corrige
+  sola: hay que editarla y elegir cuenta. `installment-plan.tsx` muestra
+  “Paga desde: …”.
+- **Pendientes recurrentes duplicados**: al confirmar una ocurrencia,
+  `recurring/[id]/confirm` consulta pendientes de la misma serie/grupo y solo
+  crea la siguiente si no existe ese día (`hasPendingOccurrenceOnDate`).
+  `payroll/route.ts` y `payroll/[id]/route.ts` deduplican por día al generar.
+  DELETE `scope=series` compara días de negocio y solo cancela fechas
+  **posteriores** (un duplicado real del mismo día permanece). El formulario
+  de recurrentes bloquea dos quincenas en el mismo día.
+- Tests nuevos: `finance-projection-timeline.test.ts`,
+  `projection-api.test.ts` (base local: cuenta de cuota, horizonte, fecha sin
+  corrimiento, DELETE con duplicado del mismo día),
+  `recurring-confirm-duplicates.test.ts` (base local); ampliados
+  `projection.test.ts` y `recurring-regeneration.test.ts`. **920 pruebas en 64
+  archivos.**
+
 **Orden restante:** extraer el pago de cuota de deuda a
 `lib/finance/debt-payment.ts` (con pruebas de caracterización primero) y luego
 F-26/F-27 (pareja y workspaces).

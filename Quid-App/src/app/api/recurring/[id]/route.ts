@@ -4,9 +4,17 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { validateBody, recurringUpdateSchema } from "@/lib/validations";
 import { verifyEntityMutationAccess } from "@/lib/auth-guards";
+import { createColombiaDate } from "@/lib/api";
+import { recurringDateKey } from "@/lib/recurring/regeneration";
 
 function normalizeSubAccountId(value: string | null | undefined) {
   return value && value !== "none" && value !== "__none__" ? value : null;
+}
+
+/** F-67 · Una fecha sin hora es un día de Colombia, no medianoche UTC. */
+function parseScheduledDate(value: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return createColombiaDate(value);
+  return new Date(value);
 }
 
 export async function GET(
@@ -182,7 +190,7 @@ export async function PUT(
     if (body.destinationSubAccountId !== undefined) updateData.destinationSubAccountId = nextDestinationSubAccountId;
     if (body.category !== undefined) updateData.category = body.category || null;
     if (body.subCategory !== undefined) updateData.subCategory = body.subCategory || null;
-    if (body.scheduledDate !== undefined) updateData.scheduledDate = new Date(body.scheduledDate);
+    if (body.scheduledDate !== undefined) updateData.scheduledDate = parseScheduledDate(body.scheduledDate);
     if (body.confirmedDate !== undefined) updateData.confirmedDate = body.confirmedDate ? new Date(body.confirmedDate) : null;
     if (body.status !== undefined) updateData.status = body.status;
     if (body.frequency !== undefined) updateData.frequency = body.frequency;
@@ -337,19 +345,30 @@ export async function DELETE(
       // propaga a nada. Antes se emparejaba por descripción + tipo + frecuencia,
       // lo que borraba otros pagos con el mismo nombre. Se eliminó esa heurística
       // a propósito: es preferible borrar de menos que borrar de más.
-      const whereClause: Record<string, unknown> | null = existing.seriesId
-        ? {
-            seriesId: existing.seriesId,
-            status: "pending",
-            scheduledDate: { gte: existing.scheduledDate },
-          }
+      // F-67 · Se comparan DÍAS de negocio, no instantes: una fila duplicada
+      // real para el mismo día (aunque una esté a 00:00Z y otra a 05:00Z) no
+      // se debe borrar al eliminar la otra. Solo se cancelan fechas posteriores.
+      const sameSeriesWhere: Record<string, unknown> | null = existing.seriesId
+        ? { seriesId: existing.seriesId }
         : existing.payrollGroupId
-          ? {
-              payrollGroupId: existing.payrollGroupId,
-              status: "pending",
-              scheduledDate: { gte: existing.scheduledDate },
-            }
+          ? { payrollGroupId: existing.payrollGroupId }
           : null;
+      let whereClause: { id: { in: string[] } } | null = null;
+      if (sameSeriesWhere) {
+        const selectedKey = recurringDateKey(existing.scheduledDate);
+        const candidates = await db.recurringPayment.findMany({
+          where: {
+            userId: session.user.id,
+            status: "pending",
+            ...sameSeriesWhere,
+          },
+          select: { id: true, scheduledDate: true },
+        });
+        const futureIds = candidates
+          .filter((row) => recurringDateKey(row.scheduledDate) > selectedKey)
+          .map((row) => row.id);
+        if (futureIds.length > 0) whereClause = { id: { in: futureIds } };
+      }
 
       // F-28 · La serie queda inactiva: deja de generar ocurrencias y se puede
       // distinguir de una serie eliminada por error.

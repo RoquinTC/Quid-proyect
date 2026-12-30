@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { getCancelledDateKeys, isCancelledDate } from "@/lib/recurring/regeneration";
+import { getCancelledDateKeys, isCancelledDate, recurringDateKey } from "@/lib/recurring/regeneration";
 import { ensureSeries } from "@/lib/recurring/series";
 import { adjustToBusinessDay, clampDayToMonth } from "@/lib/holidays";
 
@@ -169,6 +169,8 @@ export async function PUT(
 
       // Regenerate payments for current and next 2 months
       const now = new Date();
+      // F-67 · una sola ocurrencia por día dentro del grupo.
+      const seenDateKeys = new Set<string>();
 
       if (frequency === "monthly") {
         const schedule = schedules[0] as ScheduleItem;
@@ -187,6 +189,9 @@ export async function PUT(
           }
 
           if (isCancelledDate(cancelledKeys, scheduledDate)) continue;
+          const dateKey = recurringDateKey(scheduledDate);
+          if (seenDateKeys.has(dateKey)) continue;
+          seenDateKeys.add(dateKey);
 
           await db.recurringPayment.create({
             data: {
@@ -230,6 +235,9 @@ export async function PUT(
             }
 
             if (isCancelledDate(cancelledKeys, scheduledDate)) continue;
+            const dateKey = recurringDateKey(scheduledDate);
+            if (seenDateKeys.has(dateKey)) continue;
+            seenDateKeys.add(dateKey);
 
             await db.recurringPayment.create({
               data: {
@@ -274,6 +282,9 @@ export async function PUT(
               }
 
               if (isCancelledDate(cancelledKeys, scheduledDate)) continue;
+              const dateKey = recurringDateKey(scheduledDate);
+              if (seenDateKeys.has(dateKey)) continue;
+              seenDateKeys.add(dateKey);
 
               await db.recurringPayment.create({
                 data: {

@@ -6,7 +6,9 @@ import { toNumber } from "@/lib/decimal-serializer";
 import {
   buildAccountProjection,
   buildProjectionBuckets,
+  fromDateKey,
   installmentEvents,
+  toBusinessDateKey,
   toDateKey,
   type ProjectionEvent,
 } from "@/lib/finance/projection";
@@ -65,15 +67,22 @@ export async function GET(req: NextRequest) {
 
     const today = new Date();
     const from = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const to = new Date(from.getTime());
-    to.setDate(to.getDate() + days);
+    const fromKey = toDateKey(from);
+    const lastDay = new Date(from.getTime());
+    lastDay.setDate(lastDay.getDate() + days - 1);
+    const lastKey = toDateKey(lastDay);
+    // Margen de un día para incluir tanto fechas guardadas a medianoche UTC
+    // (00:00Z) como a medianoche de Colombia (05:00Z). El filtro real se hace
+    // por día de negocio, no por instante.
+    const queryFrom = new Date(from.getTime() - 24 * 60 * 60 * 1000);
+    const queryTo = new Date(lastDay.getTime() + 2 * 24 * 60 * 60 * 1000);
 
     // Pagos programados dentro de la ventana, con la cuenta/bolsillo que paga.
     const payments = await db.recurringPayment.findMany({
       where: {
         userId: session.user.id,
         status: "pending",
-        scheduledDate: { gte: from, lte: to },
+        scheduledDate: { gte: queryFrom, lte: queryTo },
       },
       select: {
         id: true,
@@ -89,16 +98,19 @@ export async function GET(req: NextRequest) {
       orderBy: { scheduledDate: "asc" },
     });
 
-    const events: ProjectionEvent[] = payments.map((payment) => ({
-      date: toDateKey(payment.scheduledDate),
-      amount: toNumber(payment.amount),
-      type: payment.type,
-      description: payment.description,
-      accountId: payment.accountId,
-      subAccountId: payment.subAccountId,
-      destinationAccountId: payment.destinationAccountId,
-      destinationSubAccountId: payment.destinationSubAccountId,
-    }));
+    const events: ProjectionEvent[] = payments
+      .map((payment) => ({
+        date: toBusinessDateKey(payment.scheduledDate),
+        amount: toNumber(payment.amount),
+        type: payment.type,
+        description: payment.description,
+        accountId: payment.accountId,
+        subAccountId: payment.subAccountId,
+        destinationAccountId: payment.destinationAccountId,
+        destinationSubAccountId: payment.destinationSubAccountId,
+      }))
+      // El día de negocio debe caer dentro de los `days` pedidos.
+      .filter((event) => event.date >= fromKey && event.date <= lastKey);
 
     // F-59 · Cuotas de deuda: sin esto el saldo proyectado salía inflado,
     // porque la cuota del crédito o de la tarjeta no se descontaba.
@@ -107,7 +119,7 @@ export async function GET(req: NextRequest) {
       where: {
         debt: { userId: session.user.id },
         isPaid: false,
-        nextPaymentDate: { lte: to },
+        nextPaymentDate: { lte: queryTo },
       },
       select: {
         id: true,
@@ -137,7 +149,9 @@ export async function GET(req: NextRequest) {
         otherChargesAmount: row.otherChargesAmount ? toNumber(row.otherChargesAmount) : null,
         currentInstallment: row.currentInstallment,
         totalInstallments: row.totalInstallments,
-        nextPaymentDate: row.nextPaymentDate,
+        // Normaliza a la fecha de negocio local antes de generar el calendario
+        // de cuotas (mismo criterio que los recurrentes).
+        nextPaymentDate: fromDateKey(toBusinessDateKey(row.nextPaymentDate)),
         isPaid: row.isPaid,
         accountId: row.accountId,
         subAccountId: row.subAccountId,
@@ -145,7 +159,7 @@ export async function GET(req: NextRequest) {
         debtSubAccountId: row.debt.subAccountId,
       })),
       from,
-      to
+      lastDay
     );
 
     // Tarjetas de crédito sin cuotas: se usa el pago mensual declarado, si hay.
@@ -167,14 +181,20 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    const debtsWithInstallments = new Set(installments.map((row) => row.debt.name));
+    // Solo cuentan para suprimir el pago mensual alternativo las deudas que
+    // realmente tienen alguna cuota dentro de la ventana pedida.
+    const debtsWithInstallments = new Set(
+      installments
+        .filter((row) => toBusinessDateKey(row.nextPaymentDate) <= lastKey)
+        .map((row) => row.debt.name)
+    );
     const cardEvents: ProjectionEvent[] = [];
     for (const card of cardDebts) {
       const amount = toNumber(card.monthlyPayment ?? 0);
       if (amount <= 0) continue;
       if (debtsWithInstallments.has(card.name)) continue;
       const cursor = new Date(from.getTime());
-      while (cursor <= to) {
+      while (toDateKey(cursor) <= lastKey) {
         if (cursor.getDate() === card.paymentDate) {
           cardEvents.push({
             date: toDateKey(cursor),
@@ -225,6 +245,7 @@ export async function GET(req: NextRequest) {
       paymentsInWindow: payments.length,
       installmentsInWindow: debtEvents.length,
       cardPaymentsInWindow: cardEvents.length,
+      horizonDays: days,
     });
   } catch (error) {
     console.error("Projection error:", error);

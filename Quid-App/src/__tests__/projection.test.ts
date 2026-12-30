@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { buildProjection, toDateKey, fromDateKey, installmentEvents, installmentTotal } from "@/lib/finance/projection";
+import {
+  buildProjection,
+  toDateKey,
+  fromDateKey,
+  toBusinessDateKey,
+  installmentEvents,
+  installmentTotal,
+} from "@/lib/finance/projection";
 
 describe("fechas sin corrimiento", () => {
   it("toDateKey no corre el día por zona horaria", () => {
@@ -8,6 +15,21 @@ describe("fechas sin corrimiento", () => {
 
   it("fromDateKey devuelve el mismo día", () => {
     expect(toDateKey(fromDateKey("2026-11-15"))).toBe("2026-11-15");
+  });
+
+  it("F-67 · una fecha guardada a medianoche UTC no se corre al día anterior", () => {
+    // `new Date("2027-01-05")` queda en 00:00Z, que en Bogotá es el 4 a las 19:00.
+    expect(toBusinessDateKey("2027-01-05T00:00:00.000Z")).toBe("2027-01-05");
+    expect(toBusinessDateKey(new Date("2027-01-05T00:00:00.000Z"))).toBe("2027-01-05");
+  });
+
+  it("F-67 · medianoche de Colombia (05:00Z) también es el mismo día", () => {
+    expect(toBusinessDateKey("2027-01-05T05:00:00.000Z")).toBe("2027-01-05");
+  });
+
+  it("F-67 · una fecha con hora real se lee en hora de Colombia", () => {
+    expect(toBusinessDateKey("2027-01-05T17:00:00.000Z")).toBe("2027-01-05");
+    expect(toBusinessDateKey("2027-01-06T02:00:00.000Z")).toBe("2027-01-05");
   });
 });
 
