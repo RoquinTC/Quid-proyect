@@ -228,6 +228,43 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
   guardan como **mensual**. La unidad se muestra con `formatDebtRate` /
   `describeDebtRate` de `lib/debts/debt-types.ts`.
 
+## 8d. Editar un movimiento del historial (F-70)
+
+- **Una sola regla**: editar un movimiento es **revertir el efecto anterior y
+  aplicar el nuevo**, dentro de una transacción de base de datos. Nunca se
+  ajusta el saldo por la diferencia a mano. El `PUT /api/transactions/[id]`
+  revierte saldo (cuenta o bolsillo) y presupuesto de la fila original y de su
+  contraparte si es transferencia, y luego aplica los valores nuevos.
+- **Cambiar cuenta o bolsillo**: el saldo se devuelve al lugar anterior y se
+  carga al nuevo. Un bolsillo debe pertenecer a la cuenta elegida (se valida
+  en servidor). Al cambiar de cuenta en el formulario, el bolsillo se limpia
+  porque el anterior ya no aplica.
+- **Transferencias**: gasto/ingreso ↔ transferencia crea o elimina la
+  contraparte (`relatedTransactionId` + ingreso espejo con categoría `Otros` y
+  `excludeFromBudget`). Cambiar el destino (cuenta o bolsillo) mueve ambas
+  patas: se revierte el abono en el destino anterior y se abona en el nuevo.
+  Origen y destino no pueden ser el mismo lugar.
+- **Editar la pata de ingreso** de una transferencia conserva el par: monto,
+  fecha y descripción base se sincronizan en ambas filas, y la cuenta elegida
+  pasa a ser el destino. Si esa cuenta coincide con el origen (misma cuenta y
+  mismo bolsillo), se rechaza.
+- **Pagos de deuda** (`notes` contiene `installmentIds:` o la categoría es
+  `Pago Tarjeta de Crédito`): monto y tipo están bloqueados porque la deuda ya
+  se movió con ese pago. Para cambiarlos hay que reversar el pago en Deudas y
+  registrarlo de nuevo. Se permite corregir cuenta/bolsillo, fecha,
+  descripción, categoría/subcategoría y notas; el `excludeFromBudget` del pago
+  se conserva.
+- **Cuotas y compras en tarjeta**: una cuota pagada permite corregir
+  descripción, cuenta, bolsillo, categoría, subcategoría y fecha de compra;
+  monto y número de cuotas siguen bloqueados si `paidAmount > 0` o `isPaid`.
+  El formulario no envía esos dos campos cuando la compra ya tiene pagos.
+- **Agrupación por mes/año**: `lib/finance/month-groups.ts` (`monthKeyForDate`,
+  `groupByMonth`, `groupTransactionsByMonth`) usa el mismo día de negocio
+  (`toBusinessDateKey`) que la proyección, ordena los meses del más reciente al
+  más viejo y deja los elementos sin fecha al final. Los totales/netos por mes
+  (ingresos − egresos, con transferencias contadas como salida de la cuenta)
+  salen de esa función, no de la vista.
+
 ---
 
 ## 9. Si vas a tocar cálculos de dinero

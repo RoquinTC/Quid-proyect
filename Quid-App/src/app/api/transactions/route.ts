@@ -137,12 +137,32 @@ export async function GET(req: NextRequest) {
     const allRelatedIds = [...new Set([...transferTxIds, ...counterpartTxIds])];
 
     let relatedAccounts: Record<string, { id: string; name: string; color: string }> = {};
+    let relatedTransactions: Record<
+      string,
+      {
+        id: string;
+        type: string;
+        accountId: string | null;
+        subAccountId: string | null;
+        description: string;
+      }
+    > = {};
     if (allRelatedIds.length > 0) {
       const relatedTxs = await db.transaction.findMany({
         where: { id: { in: allRelatedIds } },
-        include: { account: { select: { id: true, name: true, color: true } } },
+        include: {
+          account: { select: { id: true, name: true, color: true } },
+          subAccount: { select: { id: true, name: true } },
+        },
       });
       for (const rtx of relatedTxs) {
+        relatedTransactions[rtx.id] = {
+          id: rtx.id,
+          type: rtx.type,
+          accountId: rtx.accountId,
+          subAccountId: rtx.subAccountId,
+          description: rtx.description,
+        };
         if (rtx.account) {
           relatedAccounts[rtx.id] = rtx.account as { id: string; name: string; color: string };
         }
@@ -154,6 +174,17 @@ export async function GET(req: NextRequest) {
       // For transfer type: show the destination account
       transferToAccount: tx.type === "transfer" && tx.relatedTransactionId
         ? relatedAccounts[tx.relatedTransactionId] || null
+        : null,
+      transferToAccountId:
+        tx.type === "transfer" && tx.relatedTransactionId
+          ? relatedTransactions[tx.relatedTransactionId]?.accountId ?? null
+          : null,
+      transferToSubAccountId:
+        tx.type === "transfer" && tx.relatedTransactionId
+          ? relatedTransactions[tx.relatedTransactionId]?.subAccountId ?? null
+          : null,
+      relatedTransaction: tx.relatedTransactionId
+        ? relatedTransactions[tx.relatedTransactionId] ?? null
         : null,
       // For income that is a transfer counterpart: show the source account and flag it
       isTransferCounterpart: tx.type === "income" && !!tx.relatedTransactionId,

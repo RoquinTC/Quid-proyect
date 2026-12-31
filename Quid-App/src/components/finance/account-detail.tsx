@@ -71,6 +71,7 @@ import { toast } from "sonner";
 import { useSession } from "next-auth/react";
 import type { Account, SubAccount, Transaction, CategoryData, UserSettings, Debt, RecurringPayment } from "@/lib/types";
 import { getEffectiveInstallmentCapital, getPurchaseRemainingCapital, getRemainingCapital } from "@/lib/installment-payment";
+import { groupTransactionsByMonth } from "@/lib/finance/month-groups";
 
 // Color config per transaction type
 const typeConfig = {
@@ -251,6 +252,8 @@ export function AccountDetail() {
 
   // View mode
   const [viewMode, setViewMode] = useState<"list" | "category">("list");
+  const [mainMonthOpen, setMainMonthOpen] = useState<Record<string, boolean>>({});
+  const [pocketMonthOpen, setPocketMonthOpen] = useState<Record<string, boolean>>({});
 
   const [selectedAccountId] = useState<string | null>(() => {
     if (typeof window !== "undefined") {
@@ -368,6 +371,7 @@ export function AccountDetail() {
       params.set("subAccountId", subAccountId);
       params.set("startDate", toColombiaDateString(cycle.start));
       params.set("endDate", toColombiaDateString(cycle.end));
+      params.set("pageSize", "200");
       const data = await apiFetch<{ transactions: Transaction[]; nextCursor: string | null }>(`/api/transactions?${params}`);
       setSubTransactions((prev) => ({ ...prev, [subAccountId]: data.transactions ?? [] }));
     } catch (error) {
@@ -404,6 +408,13 @@ export function AccountDetail() {
     }
     setShowSubDeleteDialog(null);
   };
+
+  /** F-70 · Abre el formulario completo de edición (cuenta, tipo, monto, fecha…). */
+  const openTransactionEdit = useCallback((tx: Transaction) => {
+    setCashbackMode(false);
+    setEditingTransaction(tx);
+    setShowTransactionForm(true);
+  }, []);
 
   const handleDeleteTransaction = async (txId: string) => {
     try {
@@ -560,6 +571,24 @@ export function AccountDetail() {
     return count;
   }, [filterType, filterCategory, filterMinAmount, filterMaxAmount]);
 
+  // F-70 · Historiales agrupados por mes. Estos hooks van antes del retorno
+  // anticipado de "cuenta no encontrada" para no alterar el orden de hooks.
+  const mainTransactionGroups = useMemo(
+    () => groupTransactionsByMonth(filteredMainTransactions),
+    [filteredMainTransactions]
+  );
+  const selectedPocketTransactions = useMemo(
+    () =>
+      selectedPocketId !== "all" && selectedPocketId !== "__legacy__"
+        ? filteredSubTransactions[selectedPocketId] || []
+        : [],
+    [selectedPocketId, filteredSubTransactions]
+  );
+  const pocketTransactionGroups = useMemo(
+    () => groupTransactionsByMonth(selectedPocketTransactions),
+    [selectedPocketTransactions]
+  );
+
   const cycle = getCycleDates(budgetCutoffDay, cycleOffset);
   const currentCategoryData = categories.find((c) => c.name === editCategory);
   const availableSubCategories = currentCategoryData?.subcategories || [];
@@ -709,9 +738,6 @@ export function AccountDetail() {
   const recurringCommitments = commitmentItems.filter((item) => item.kind === "recurring");
   const savingsCommitments = commitmentItems.filter((item) => item.kind === "savings");
   const selectedPocket = account.subAccounts.find((sub) => sub.id === selectedPocketId) || null;
-  const selectedPocketTransactions = selectedPocket
-    ? filteredSubTransactions[selectedPocket.id] || []
-    : [];
   const openCommitment = (item: CommitmentItem) => {
     if (typeof window === "undefined") return;
 
@@ -1107,56 +1133,109 @@ export function AccountDetail() {
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                            Movimientos recientes
+                            Historial del bolsillo
                           </h4>
                           <span className="text-[11px] text-gray-400">
-                            {selectedPocketTransactions.length} registro{selectedPocketTransactions.length === 1 ? "" : "s"}
+                            {selectedPocketTransactions.length} registro{selectedPocketTransactions.length === 1 ? "" : "s"} · toca uno para editarlo
                           </span>
                         </div>
 
-                        {selectedPocketTransactions.length > 0 ? (
-                          selectedPocketTransactions.slice(0, 8).map((tx) => {
-                            const txType = (tx.type as keyof typeof typeConfig) || "expense";
-                            const config = typeConfig[txType] || typeConfig.expense;
-                            const TxIcon = config.icon;
-                            const { day, month } = formatDayMonth(tx.date);
+                        {pocketTransactionGroups.length > 0 ? (
+                          <div className="space-y-2">
+                            {pocketTransactionGroups.map((group, groupIndex) => {
+                              const isOpen = pocketMonthOpen[group.key] ?? groupIndex === 0;
+                              return (
+                                <div
+                                  key={group.key}
+                                  className="overflow-hidden rounded-2xl border border-gray-100 dark:border-gray-800"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPocketMonthOpen((prev) => ({
+                                        ...prev,
+                                        [group.key]: !isOpen,
+                                      }))
+                                    }
+                                    className="flex w-full items-center justify-between gap-2 bg-gray-50 px-3 py-2 text-left dark:bg-gray-800/50"
+                                  >
+                                    <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                                      {isOpen ? (
+                                        <ChevronDown className="size-3.5 text-gray-400" />
+                                      ) : (
+                                        <ChevronRight className="size-3.5 text-gray-400" />
+                                      )}
+                                      {group.label}
+                                      <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                                        {group.items.length}
+                                      </Badge>
+                                    </span>
+                                    <span className="text-[11px] font-medium text-gray-400">
+                                      {group.net >= 0 ? "+" : "−"}
+                                      {formatCurrency(Math.abs(group.net))}
+                                    </span>
+                                  </button>
 
-                            return (
-                              <button
-                                key={tx.id}
-                                type="button"
-                                onClick={() => handleExpandTx(tx)}
-                                className="w-full rounded-2xl bg-gray-50 p-3 text-left transition-colors hover:bg-gray-100 dark:bg-gray-800/70 dark:hover:bg-gray-800"
-                              >
-                                <div className="flex items-center justify-between gap-3">
-                                  <div className="flex min-w-0 items-center gap-3">
-                                    <div className="w-8 shrink-0 text-center">
-                                      <p className="text-sm font-bold text-gray-900 dark:text-white leading-none">{day}</p>
-                                      <p className="text-[10px] text-gray-400 uppercase">{month}</p>
+                                  {isOpen && (
+                                    <div className="space-y-1.5 p-2">
+                                      {group.items.map((tx) => {
+                                        const txType = (tx.type as keyof typeof typeConfig) || "expense";
+                                        const config = typeConfig[txType] || typeConfig.expense;
+                                        const TxIcon = config.icon;
+                                        const { day, month } = formatDayMonth(tx.date);
+
+                                        return (
+                                          <div
+                                            key={tx.id}
+                                            className="flex items-center gap-2 rounded-xl bg-gray-50 p-2.5 dark:bg-gray-800/70"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => openTransactionEdit(tx)}
+                                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                                            >
+                                              <div className="w-8 shrink-0 text-center">
+                                                <p className="text-sm font-bold leading-none text-gray-900 dark:text-white">{day}</p>
+                                                <p className="text-[10px] uppercase text-gray-400">{month}</p>
+                                              </div>
+                                              <div
+                                                className="flex size-9 shrink-0 items-center justify-center rounded-xl"
+                                                style={{ backgroundColor: config.bgLight }}
+                                              >
+                                                <TxIcon className="size-4" style={{ color: config.color }} />
+                                              </div>
+                                              <div className="min-w-0">
+                                                <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                                                  {tx.description}
+                                                </p>
+                                                <p className="truncate text-xs text-gray-400">
+                                                  {tx.category || config.label}
+                                                  {tx.subCategory ? ` · ${tx.subCategory}` : ""}
+                                                </p>
+                                              </div>
+                                            </button>
+                                            <span className="shrink-0 text-sm font-bold" style={{ color: config.color }}>
+                                              {tx.type === "income" ? "+" : tx.type === "transfer" ? "↔" : "-"}
+                                              {formatCurrency(Math.abs(tx.amount))}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => openTransactionEdit(tx)}
+                                              title="Editar movimiento"
+                                              aria-label={`Editar ${tx.description}`}
+                                              className="shrink-0 rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-200 hover:text-emerald-600 dark:hover:bg-gray-700"
+                                            >
+                                              <Pencil className="size-3.5" />
+                                            </button>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
-                                    <div
-                                      className="size-9 shrink-0 rounded-xl flex items-center justify-center"
-                                      style={{ backgroundColor: config.bgLight }}
-                                    >
-                                      <TxIcon className="size-4" style={{ color: config.color }} />
-                                    </div>
-                                    <div className="min-w-0">
-                                      <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
-                                        {tx.description}
-                                      </p>
-                                      <p className="truncate text-xs text-gray-400">
-                                        {tx.category || config.label}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <span className="shrink-0 text-sm font-bold" style={{ color: config.color }}>
-                                    {tx.type === "income" ? "+" : tx.type === "transfer" ? "↔" : "-"}
-                                    {formatCurrency(Math.abs(tx.amount))}
-                                  </span>
+                                  )}
                                 </div>
-                              </button>
-                            );
-                          })
+                              );
+                            })}
+                          </div>
                         ) : (
                           <div className="rounded-2xl border border-dashed border-gray-200 p-4 text-center dark:border-gray-800">
                             <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
@@ -1465,7 +1544,7 @@ export function AccountDetail() {
                                                       variant="outline"
                                                       size="sm"
                                                       className="flex-1 rounded-xl text-xs h-8"
-                                                      onClick={() => setEditingTxId(expandedTxId)}
+                                                      onClick={() => openTransactionEdit(tx)}
                                                     >
                                                       <Pencil className="size-3 mr-1" />
                                                       Editar
@@ -2031,7 +2110,37 @@ export function AccountDetail() {
               </Card>
             ) : (
               <div className="space-y-2">
-                {filteredMainTransactions.map((tx) => {
+                {mainTransactionGroups.map((group, groupIndex) => {
+                  const isMonthOpen = mainMonthOpen[group.key] ?? groupIndex === 0;
+                  return (
+                    <div key={group.key} className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMainMonthOpen((prev) => ({
+                            ...prev,
+                            [group.key]: !isMonthOpen,
+                          }))
+                        }
+                        className="flex w-full items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-left shadow-sm transition-colors hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700/60"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">
+                          {isMonthOpen ? (
+                            <ChevronDown className="size-4 text-gray-400" />
+                          ) : (
+                            <ChevronRight className="size-4 text-gray-400" />
+                          )}
+                          {group.label}
+                          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                            {group.items.length}
+                          </Badge>
+                        </span>
+                        <span className="text-[11px] font-medium text-gray-400">
+                          {group.net >= 0 ? "+" : "−"}
+                          {formatCurrency(Math.abs(group.net))}
+                        </span>
+                      </button>
+                      {isMonthOpen && group.items.map((tx) => {
                   const txType = (tx.type as keyof typeof typeConfig) || "expense";
                   const config = typeConfig[txType] || typeConfig.expense;
                   const TxIcon = config.icon;
@@ -2189,7 +2298,7 @@ export function AccountDetail() {
                                       variant="outline"
                                       size="sm"
                                       className="flex-1 rounded-xl text-xs h-9"
-                                      onClick={() => setEditingTxId(expandedTxId)}
+                                       onClick={() => openTransactionEdit(tx)}
                                     >
                                       <Pencil className="size-3 mr-1" />
                                       Editar
@@ -2373,6 +2482,9 @@ export function AccountDetail() {
                         )}
                       </AnimatePresence>
                     </motion.div>
+                  );
+                })}
+                    </div>
                   );
                 })}
 

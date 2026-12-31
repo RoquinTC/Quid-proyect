@@ -1,6 +1,18 @@
 {
-  "currentVersion": "1.1.87",
+  "currentVersion": "1.1.88",
   "releases": [
+    {
+      "version": "1.1.88",
+      "date": "2026-12-31",
+      "title": "Quid 1.1.88",
+      "changes": [
+        "Historiales por mes: cuentas, bolsillos, cuotas de tarjeta y crédito, cuotas pagadas y abonos se agrupan en secciones desplegables",
+        "Editar todo el historial: cambia cuenta o bolsillo, monto, fecha, categoría, descripción y tipo (gasto, transferencia o ingreso)",
+        "Las transferencias permiten cambiar la cuenta y el bolsillo destino; editar la pata de ingreso mantiene el par sincronizado",
+        "Los pagos de deuda permiten corregir cuenta, fecha, categoría y descripción; el monto y el tipo se cambian reversando el pago",
+        "Las cuotas pagadas ya se pueden editar en nombre, cuenta, categoría y fecha"
+      ]
+    },
     {
       "version": "1.1.87",
       "date": "2026-12-30",

@@ -27,6 +27,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import type { Installment } from "@/lib/types";
 import { getEffectiveInstallmentCapital, getPurchaseRemainingCapital, getRemainingCapital } from "@/lib/installment-payment";
+import { groupByMonth } from "@/lib/finance/month-groups";
 
 interface BillingCycle {
   cycleKey: string; // e.g. "2026-04"
@@ -144,6 +145,8 @@ export function InstallmentPlan({
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [expandedPaid, setExpandedPaid] = useState(false);
   const [expandedPaidGroups, setExpandedPaidGroups] = useState<Record<string, boolean>>({});
+  const [expandedPaidMonths, setExpandedPaidMonths] = useState<Record<string, boolean>>({});
+  const [expandedInstallmentMonths, setExpandedInstallmentMonths] = useState<Record<string, boolean>>({});
   const [expandedDateGroups, setExpandedDateGroups] = useState<Record<string, boolean>>({});
   const [expandedAccountGroups, setExpandedAccountGroups] = useState<Record<string, boolean>>({});
 
@@ -572,8 +575,9 @@ export function InstallmentPlan({
                 >
                   {status === "paid" ? "Venció" : "Paga"} {formatDate(inst.nextPaymentDate)}
                 </span>
-                {/* Edit/Delete buttons — only for non-paid installments */}
-                {status !== "paid" && (onEdit || onDelete) && (
+                {/* Edit/Delete buttons — editar también cuotas pagadas (solo
+                    datos descriptivos); eliminar solo las no pagadas. */}
+                {(onEdit || (status !== "paid" && onDelete)) && (
                   <div className="flex items-center gap-0.5">
                     {onEdit && (
                       <button
@@ -584,7 +588,7 @@ export function InstallmentPlan({
                         <Pencil className="size-3 text-gray-400 hover:text-blue-500" />
                       </button>
                     )}
-                    {onDelete && (
+                    {status !== "paid" && onDelete && (
                       <button
                         onClick={(e) => { e.stopPropagation(); onDelete(inst); }}
                         className="p-1 rounded-md hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
@@ -947,6 +951,78 @@ export function InstallmentPlan({
       (inst) => new Date(inst.nextPaymentDate) > today
     );
 
+    const renderMonthGroups = (
+      insts: Installment[],
+      status: "due" | "future",
+      prefix: string,
+      onlyFirstOpen: boolean
+    ) => {
+      const groups = groupByMonth(insts, (inst) => inst.nextPaymentDate);
+      // Próximas cuotas: el mes más cercano primero. Vencidas: la más reciente
+      // primero (el orden natural de groupByMonth).
+      if (status === "future") groups.reverse();
+      return (
+        <div className="space-y-2">
+          {groups.map((group, index) => {
+            const open =
+              expandedInstallmentMonths[`${prefix}-${group.key}`] ??
+              (onlyFirstOpen ? index === 0 : true);
+            const total = group.items.reduce(
+              (sum, inst) => sum + getEffectiveInstallmentCapital(inst),
+              0
+            );
+            return (
+              <div
+                key={group.key}
+                className="overflow-hidden rounded-xl border border-gray-100 dark:border-gray-800"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedInstallmentMonths((prev) => ({
+                      ...prev,
+                      [`${prefix}-${group.key}`]: !open,
+                    }))
+                  }
+                  className="flex w-full items-center justify-between gap-2 bg-gray-50 px-3 py-2 text-left dark:bg-gray-800/50"
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">
+                    {open ? (
+                      <ChevronDown className="size-3.5 text-gray-400" />
+                    ) : (
+                      <ChevronRight className="size-3.5 text-gray-400" />
+                    )}
+                    {group.label}
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                      {group.items.length}
+                    </Badge>
+                  </span>
+                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                    {formatCurrency(total)}
+                  </span>
+                </button>
+                <AnimatePresence initial={false}>
+                  {open && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.15 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="space-y-1.5 p-2">
+                        {group.items.map((inst) => renderInstallment(inst, status))}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+        </div>
+      );
+    };
+
     return (
       <div className="space-y-4">
         {/* Due Installments */}
@@ -958,7 +1034,7 @@ export function InstallmentPlan({
                 Cuotas Vencidas ({dueInst.length})
               </span>
             </div>
-            {dueInst.map((inst) => renderInstallment(inst, "due"))}
+            {renderMonthGroups(dueInst, "due", "due", false)}
           </div>
         )}
 
@@ -971,7 +1047,7 @@ export function InstallmentPlan({
                 Próximas Cuotas ({futureInst.length})
               </span>
             </div>
-            {futureInst.map((inst) => renderInstallment(inst, "future"))}
+            {renderMonthGroups(futureInst, "future", "future", true)}
           </div>
         )}
       </div>
@@ -1182,69 +1258,78 @@ export function InstallmentPlan({
                 transition={{ duration: 0.2 }}
                 className="overflow-hidden ml-2"
               >
-                {/* Group paid by account */}
-                {paidGroups.map(([groupKey, group]) => {
-                  const isGroupExpanded = expandedPaidGroups[groupKey] ?? false;
-                  const groupTotal = group.installments.reduce((sum, i) => sum + i.paidAmount, 0);
+                {/* F-70 · Pagadas agrupadas por mes/año (apilables) */}
+                {groupByMonth(paidInstallments, (inst) => inst.nextPaymentDate).map(
+                  (group, groupIndex) => {
+                    const isMonthExpanded =
+                      expandedPaidMonths[group.key] ?? groupIndex === 0;
+                    const monthTotal = group.items.reduce(
+                      (sum, inst) => sum + inst.paidAmount,
+                      0
+                    );
 
-                  return (
-                    <div key={groupKey} className="mb-2">
-                      <button
-                        onClick={() => togglePaidGroup(groupKey)}
-                        className="w-full"
-                      >
-                        <div className={`flex items-center justify-between px-3 py-2 rounded-lg transition-colors ${
-                          isGroupExpanded
-                            ? "bg-emerald-50 dark:bg-emerald-900/10"
-                            : "bg-gray-50 dark:bg-gray-800/50 hover:bg-emerald-50 dark:hover:bg-emerald-900/5"
-                        }`}>
-                          <div className="flex items-center gap-2">
-                            {isGroupExpanded ? (
-                              <ChevronDown className="size-3.5 text-emerald-400" />
-                            ) : (
-                              <ChevronRight className="size-3.5 text-emerald-400" />
-                            )}
-                            <div className="flex items-center gap-1.5">
-                              {group.subAccountId ? (
-                                <PiggyBank className="size-3.5 text-purple-400" />
+                    return (
+                      <div key={group.key} className="mb-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedPaidMonths((prev) => ({
+                              ...prev,
+                              [group.key]: !isMonthExpanded,
+                            }))
+                          }
+                          className="w-full"
+                        >
+                          <div
+                            className={`flex items-center justify-between rounded-lg px-3 py-2 transition-colors ${
+                              isMonthExpanded
+                                ? "bg-emerald-50 dark:bg-emerald-900/10"
+                                : "bg-gray-50 dark:bg-gray-800/50 hover:bg-emerald-50 dark:hover:bg-emerald-900/5"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              {isMonthExpanded ? (
+                                <ChevronDown className="size-3.5 text-emerald-400" />
                               ) : (
-                                <Wallet className="size-3.5 text-blue-400" />
+                                <ChevronRight className="size-3.5 text-emerald-400" />
                               )}
                               <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                                {group.accountName}
+                                {group.label}
                               </span>
-                              {group.subAccountName && (
-                                <span className="text-xs text-gray-400">
-                                  → {group.subAccountName}
-                                </span>
-                              )}
-                              <Badge variant="secondary" className="text-[11px] bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-0 ml-1">
-                                {group.installments.length}
+                              <Badge
+                                variant="secondary"
+                                className="ml-1 border-0 bg-emerald-100 text-[11px] text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                              >
+                                {group.items.length}
                               </Badge>
                             </div>
+                            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                              {formatCurrency(monthTotal)}
+                            </span>
                           </div>
-                          <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                            {formatCurrency(groupTotal)}
-                          </span>
-                        </div>
-                      </button>
+                        </button>
 
-                      <AnimatePresence>
-                        {isGroupExpanded && (
-                          <motion.div
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: "auto" }}
-                            exit={{ opacity: 0, height: 0 }}
-                            transition={{ duration: 0.15 }}
-                            className="overflow-hidden ml-2 mt-1"
-                          >
-                            {group.installments.map((inst) => renderInstallment(inst, "paid"))}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  );
-                })}
+                        <AnimatePresence>
+                          {isMonthExpanded && (
+                            <motion.div
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: "auto" }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.15 }}
+                              className="ml-2 mt-1 overflow-hidden"
+                            >
+                              <div className="space-y-1.5 p-1">
+                                {group.items.map((inst) =>
+                                  renderInstallment(inst, "paid")
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    );
+                  }
+                )}
               </motion.div>
             )}
           </AnimatePresence>

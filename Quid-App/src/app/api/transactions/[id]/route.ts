@@ -3,11 +3,29 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { createColombiaDate } from "@/lib/api";
-import { verifyEntityOwnership } from "@/lib/auth-guards";
+import { verifyEntityMutationAccess } from "@/lib/auth-guards";
 import { toNumber } from "@/lib/decimal-serializer";
 import { validateBody, transactionUpdateSchema } from "@/lib/validations";
+import {
+  applyBalanceDelta,
+  applyBudgetDelta,
+  assertSubAccountBelongsToAccount,
+  getTransactionBalanceDelta,
+  type TransactionType,
+} from "@/lib/finance-ledger";
 
 type BudgetRecord = Awaited<ReturnType<typeof db.budget.findFirst>>;
+
+function normalizeSubAccountId(value: string | null | undefined) {
+  return value && value !== "none" && value !== "__none__" ? value : null;
+}
+
+function isDebtLinkedTransaction(row: { notes?: string | null; category?: string | null }) {
+  return (
+    Boolean(row.notes?.includes("installmentIds:")) ||
+    row.category === "Pago Tarjeta de Crédito"
+  );
+}
 
 export async function PUT(
   req: NextRequest,
@@ -20,218 +38,371 @@ export async function PUT(
     }
 
     const { id } = await params;
-    const body = await validateBody(req, transactionUpdateSchema);
+    let body;
+    try {
+      body = await validateBody(req, transactionUpdateSchema);
+    } catch (err) {
+      if (err instanceof Response) return err;
+      return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+    }
 
     const existing = await db.transaction.findFirst({
       where: { id, userId: session.user.id },
     });
-
     if (!existing) {
       return NextResponse.json({ error: "Transacción no encontrada" }, { status: 404 });
     }
 
-    // Verify ownership of new account/subAccount if changed
-    const newAccountId = body.accountId !== undefined ? body.accountId : existing.accountId;
-    const newSubAccountId = body.subAccountId !== undefined ? body.subAccountId : existing.subAccountId;
+    const counterpart = existing.relatedTransactionId
+      ? await db.transaction.findFirst({
+          where: { id: existing.relatedTransactionId, userId: session.user.id },
+        })
+      : null;
+
+    const oldAmount = toNumber(existing.amount);
+    const newType = (body.type ?? existing.type) as TransactionType;
+    const newAmount = body.amount !== undefined ? body.amount : oldAmount;
+    const debtLinked = isDebtLinkedTransaction(existing);
+
+    if (body.description !== undefined && !body.description.trim()) {
+      return NextResponse.json(
+        { error: "La descripción no puede quedar vacía" },
+        { status: 400 }
+      );
+    }
+
+    // Los pagos de deuda (cuotas, tarjeta, préstamos y abonos) mueven tu deuda
+    // además de la cuenta. Editar su monto o su tipo sin reversar el pago
+    // dejaría la deuda descuadrada; el servidor lo impide con un mensaje claro.
+    const changesAmount =
+      body.amount !== undefined && Math.abs(body.amount - oldAmount) > 0.0001;
+    const changesType = body.type !== undefined && body.type !== existing.type;
+    if (debtLinked && (changesAmount || changesType)) {
+      return NextResponse.json(
+        {
+          error:
+            "Este movimiento es un pago de deuda. Para cambiar el monto o el tipo, revierte el pago y regístralo de nuevo desde Deudas.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const newAccountId =
+      body.accountId !== undefined ? body.accountId : existing.accountId;
+    const newSubAccountId =
+      body.subAccountId !== undefined
+        ? normalizeSubAccountId(body.subAccountId)
+        : existing.subAccountId;
+    const newDescription =
+      body.description !== undefined ? body.description : existing.description;
+    const newDate =
+      body.date !== undefined
+        ? createColombiaDate(body.date.split("T")[0])
+        : existing.date;
+    const newNotes = body.notes !== undefined ? body.notes : existing.notes;
+    const newReceiptUrl =
+      body.receiptUrl !== undefined ? body.receiptUrl : existing.receiptUrl;
+
+    const existingDestAccountId =
+      existing.type === "transfer" ? counterpart?.accountId ?? null : null;
+    const existingDestSubAccountId =
+      existing.type === "transfer" ? counterpart?.subAccountId ?? null : null;
+    const destAccountId =
+      body.transferToAccountId !== undefined
+        ? body.transferToAccountId
+        : existingDestAccountId;
+    const destSubAccountId =
+      body.transferToSubAccountId !== undefined
+        ? normalizeSubAccountId(body.transferToSubAccountId)
+        : normalizeSubAccountId(existingDestSubAccountId);
+
+    // Transferencia entre cuentas propias: exige destino (excepto un pago de
+    // deuda con tarjeta, que es una salida de una sola pata, o una transferencia
+    // vieja que nunca tuvo contraparte).
+    const isSingleLegTransfer =
+      newType === "transfer" && !debtLinked && existing.type === "transfer" && !counterpart;
+    if (newType === "transfer" && !debtLinked) {
+      if (!newAccountId) {
+        return NextResponse.json(
+          { error: "Elige la cuenta origen de la transferencia" },
+          { status: 400 }
+        );
+      }
+      if (!destAccountId && !isSingleLegTransfer) {
+        return NextResponse.json(
+          { error: "Elige la cuenta destino de la transferencia" },
+          { status: 400 }
+        );
+      }
+      if (
+        destAccountId &&
+        newAccountId === destAccountId &&
+        normalizeSubAccountId(newSubAccountId) ===
+          normalizeSubAccountId(destSubAccountId)
+      ) {
+        return NextResponse.json(
+          { error: "El origen y el destino de la transferencia no pueden ser el mismo lugar" },
+          { status: 400 }
+        );
+      }
+    }
+
+    const isTransfer = newType === "transfer";
+    const newCategory = isTransfer
+      ? debtLinked
+        ? existing.category
+        : null
+      : body.category !== undefined
+        ? body.category || null
+        : existing.category;
+    const newSubCategory = isTransfer
+      ? debtLinked
+        ? existing.subCategory
+        : null
+      : body.subCategory !== undefined
+        ? body.subCategory || null
+        : existing.subCategory;
+    const newExcludeFromBudget = isTransfer
+      ? debtLinked
+        ? Boolean(existing.excludeFromBudget)
+        : false
+      : body.excludeFromBudget !== undefined
+        ? Boolean(body.excludeFromBudget)
+        : Boolean(existing.excludeFromBudget);
+
     const entitiesToVerify: { type: "account" | "subAccount" | "debt"; id: string }[] = [];
     if (newAccountId) entitiesToVerify.push({ type: "account", id: newAccountId });
     if (newSubAccountId) entitiesToVerify.push({ type: "subAccount", id: newSubAccountId });
+    if (isTransfer && !debtLinked && destAccountId) {
+      entitiesToVerify.push({ type: "account", id: destAccountId });
+    }
+    if (isTransfer && !debtLinked && destSubAccountId) {
+      entitiesToVerify.push({ type: "subAccount", id: destSubAccountId });
+    }
+    const accessError = await verifyEntityMutationAccess(
+      session.user.id,
+      entitiesToVerify
+    );
+    if (accessError) return accessError;
 
-    const ownershipError = await verifyEntityOwnership(session.user.id, entitiesToVerify);
-    if (ownershipError) return ownershipError;
-
-    // If amount or type changed, reverse old balance change and apply new one
-    const oldAmount = existing.amount;
-    const oldType = existing.type;
-    const newAmount = body.amount !== undefined ? body.amount : oldAmount;
-    const newType = body.type !== undefined ? body.type : oldType;
-
-    // If amount, type, or account/subaccount assignment changed, adjust balances
-    const oldSubAccountId = existing.subAccountId;
-    const amountChanged = body.amount !== undefined || body.type !== undefined;
-    const assignmentChanged = body.accountId !== undefined || body.subAccountId !== undefined;
-
-    if (amountChanged || assignmentChanged) {
-      // Reverse old balance change on the correct entity
-      const oldBalanceChange = oldType === "income" ? -toNumber(oldAmount) : (oldType === "expense" || oldType === "transfer") ? toNumber(oldAmount) : 0;
-      if (oldBalanceChange !== 0) {
-        if (oldSubAccountId) {
-          await db.subAccount.update({
-            where: { id: oldSubAccountId },
-            data: { balance: { increment: oldBalanceChange } },
-          });
-        } else if (existing.accountId) {
-          await db.account.update({
-            where: { id: existing.accountId },
-            data: { balance: { increment: oldBalanceChange } },
-          });
-        }
+    try {
+      await assertSubAccountBelongsToAccount(
+        db,
+        newSubAccountId,
+        newAccountId,
+        "El bolsillo origen no pertenece a la cuenta origen"
+      );
+      if (isTransfer && !debtLinked) {
+        await assertSubAccountBelongsToAccount(
+          db,
+          destSubAccountId,
+          destAccountId,
+          "El bolsillo destino no pertenece a la cuenta destino"
+        );
       }
-
-      // Apply new balance change to the correct entity
-      const newSubAccountId = body.subAccountId !== undefined ? body.subAccountId : oldSubAccountId;
-      const newAccountId = body.accountId !== undefined ? body.accountId : existing.accountId;
-      const newBalanceChange = newType === "income" ? toNumber(newAmount) : (newType === "expense" || newType === "transfer") ? -toNumber(newAmount) : 0;
-      if (newBalanceChange !== 0) {
-        if (newSubAccountId) {
-          await db.subAccount.update({
-            where: { id: newSubAccountId },
-            data: { balance: { increment: newBalanceChange } },
-          });
-        } else if (newAccountId) {
-          await db.account.update({
-            where: { id: newAccountId },
-            data: { balance: { increment: newBalanceChange } },
-          });
-        }
-      }
+    } catch (validationError) {
+      return NextResponse.json(
+        {
+          error:
+            validationError instanceof Error
+              ? validationError.message
+              : "La cuenta o el bolsillo no son válidos",
+        },
+        { status: 400 }
+      );
     }
 
-    // Handle budget spent recalculation when category/subCategory/type/amount changes
-    const oldCategory = existing.category;
-    const oldSubCategory = existing.subCategory;
-    const newCategory = body.category !== undefined ? (body.category || null) : oldCategory;
-    const newSubCategory = body.subCategory !== undefined ? (body.subCategory || null) : oldSubCategory;
-    const categoryChanged = oldCategory !== newCategory || oldSubCategory !== newSubCategory || oldType !== newType;
-    const amountChangedForBudget = body.amount !== undefined;
+    const keepIncomingPair =
+      existing.type === "income" &&
+      counterpart?.type === "transfer" &&
+      newType === "income" &&
+      !debtLinked;
 
-    // Determine new excludeFromBudget value
-    const newExcludeFromBudget = body.excludeFromBudget !== undefined ? body.excludeFromBudget : existing.excludeFromBudget;
-    const excludeChangedForBudget = body.excludeFromBudget !== undefined && body.excludeFromBudget !== existing.excludeFromBudget;
+    // Al editar la pata de ingreso, la cuenta elegida es el destino de la
+    // transferencia. Si coincide con el origen, el dinero saldría y entraría
+    // en el mismo lugar; se rechaza igual que al crear una transferencia.
+    if (
+      keepIncomingPair &&
+      counterpart &&
+      counterpart.accountId === newAccountId &&
+      normalizeSubAccountId(counterpart.subAccountId) ===
+        normalizeSubAccountId(newSubAccountId)
+    ) {
+      return NextResponse.json(
+        { error: "El origen y el destino de la transferencia no pueden ser el mismo lugar" },
+        { status: 400 }
+      );
+    }
 
-    if ((categoryChanged || amountChangedForBudget || excludeChangedForBudget) && (oldType === "income" || oldType === "expense" || (body.type && body.type !== "transfer"))) {
-      const effectiveNewType = newType === "transfer" ? null : newType;
-      const effectiveOldType = oldType === "transfer" ? null : oldType;
-
-      // Helper: find matching budget (subCategory-specific first, then parent)
-      const findBudget = async (cat: string | null, subCat: string | null, bType: string) => {
-        if (!cat) return null;
-        if (subCat) {
-          const specific = await db.budget.findFirst({
-            where: { userId: session.user.id, category: cat, subCategory: subCat, type: bType },
-          });
-          if (specific) return specific;
-        }
-        return db.budget.findFirst({
-          where: { userId: session.user.id, category: cat, subCategory: null, type: bType },
+    const updated = await db.$transaction(async (tx) => {
+      const reverseRow = async (row: typeof existing) => {
+        const delta = getTransactionBalanceDelta(
+          row.type as TransactionType,
+          toNumber(row.amount)
+        );
+        await applyBalanceDelta(tx, {
+          accountId: row.accountId,
+          subAccountId: row.subAccountId,
+          amount: -delta,
         });
+        if (row.type === "income" || row.type === "expense") {
+          await applyBudgetDelta(tx, {
+            userId: session.user.id,
+            category: row.category,
+            subCategory: row.subCategory,
+            type: row.type,
+            amount: -toNumber(row.amount),
+            excludeFromBudget: row.excludeFromBudget,
+          });
+        }
       };
 
-      // Reverse old budget spent (only if old transaction was NOT excluded from budget)
-      if (effectiveOldType && oldCategory && !existing.excludeFromBudget) {
-        const oldBudget = await findBudget(oldCategory, oldSubCategory, effectiveOldType);
-        if (oldBudget) {
-          await db.budget.update({
-            where: { id: oldBudget.id },
-            data: { spent: { increment: -oldAmount } },
-          });
-        }
+      if (keepIncomingPair && counterpart) {
+        // Editar la pata de destino (ingreso) de una transferencia mantiene el
+        // par: se sincronizan monto, fecha y descripción en ambas patas.
+        await reverseRow(existing);
+        await reverseRow(counterpart);
+
+        const baseDescription = newDescription.replace(
+          /^Transferencia recibida:\s*/i,
+          ""
+        );
+        await tx.transaction.update({
+          where: { id: counterpart.id },
+          data: {
+            amount: newAmount,
+            description: baseDescription,
+            date: newDate,
+          },
+        });
+        await applyBalanceDelta(tx, {
+          accountId: counterpart.accountId,
+          subAccountId: counterpart.subAccountId,
+          amount: -newAmount,
+        });
+
+        const updatedPrimary = await tx.transaction.update({
+          where: { id },
+          data: {
+            amount: newAmount,
+            description: newDescription,
+            accountId: newAccountId,
+            subAccountId: newSubAccountId,
+            category: newCategory,
+            subCategory: newSubCategory,
+            date: newDate,
+            notes: newNotes,
+            excludeFromBudget: newExcludeFromBudget,
+            receiptUrl: newReceiptUrl,
+          },
+          include: {
+            account: { select: { id: true, name: true, type: true, color: true } },
+            subAccount: { select: { id: true, name: true } },
+          },
+        });
+        await applyBalanceDelta(tx, {
+          accountId: newAccountId,
+          subAccountId: newSubAccountId,
+          amount: newAmount,
+        });
+        await applyBudgetDelta(tx, {
+          userId: session.user.id,
+          category: newCategory,
+          subCategory: newSubCategory,
+          type: "income",
+          amount: newAmount,
+          excludeFromBudget: newExcludeFromBudget,
+        });
+        return updatedPrimary;
       }
 
-      // Apply new budget spent (only if new transaction is NOT excluded from budget)
-      if (effectiveNewType && newCategory && !newExcludeFromBudget) {
-        const newBudget = await findBudget(newCategory, newSubCategory, effectiveNewType);
-        if (newBudget) {
-          await db.budget.update({
-            where: { id: newBudget.id },
-            data: { spent: { increment: newAmount } },
-          });
-        }
+      // Revertir la transacción original y su contraparte (si existía).
+      await reverseRow(existing);
+      if (counterpart) {
+        await reverseRow(counterpart);
+        await tx.transaction.delete({ where: { id: counterpart.id } });
       }
-    }
 
-    const updateData: Record<string, unknown> = {};
-    if (body.type !== undefined) updateData.type = body.type;
-    if (body.amount !== undefined) updateData.amount = body.amount;
-    if (body.description !== undefined) updateData.description = body.description;
-    if (body.accountId !== undefined) updateData.accountId = body.accountId;
-    if (body.subAccountId !== undefined) updateData.subAccountId = body.subAccountId;
-    if (body.category !== undefined) updateData.category = body.category;
-    if (body.subCategory !== undefined) updateData.subCategory = body.subCategory;
-    if (body.date !== undefined) updateData.date = createColombiaDate(body.date.split("T")[0]);
-    if (body.notes !== undefined) updateData.notes = body.notes;
-    if (body.isRecurring !== undefined) updateData.isRecurring = body.isRecurring;
-    if (body.excludeFromBudget !== undefined) updateData.excludeFromBudget = body.excludeFromBudget;
-    if (body.receiptUrl !== undefined) updateData.receiptUrl = body.receiptUrl;
+      const shouldCreateCounterpart =
+        isTransfer && !debtLinked && Boolean(destAccountId);
 
-    const transaction = await db.transaction.update({
-      where: { id },
-      data: updateData,
-      include: {
-        account: { select: { id: true, name: true, type: true, color: true } },
-        subAccount: { select: { id: true, name: true } },
-      },
-    });
-
-    // --- Sync transfer counterpart ---
-    // If the edited transaction is part of a transfer pair, sync the counterpart
-    if (existing.relatedTransactionId) {
-      const counterpart = await db.transaction.findFirst({
-        where: { id: existing.relatedTransactionId, userId: session.user.id },
+      let updatedPrimary = await tx.transaction.update({
+        where: { id },
+        data: {
+          type: newType,
+          amount: newAmount,
+          description: newDescription,
+          accountId: newAccountId,
+          subAccountId: newSubAccountId,
+          category: newCategory,
+          subCategory: newSubCategory,
+          date: newDate,
+          notes: newNotes,
+          excludeFromBudget: newExcludeFromBudget,
+          receiptUrl: newReceiptUrl,
+          relatedTransactionId: null,
+        },
+        include: {
+          account: { select: { id: true, name: true, type: true, color: true } },
+          subAccount: { select: { id: true, name: true } },
+        },
       });
 
-      if (counterpart) {
-        const counterpartUpdateData: Record<string, unknown> = {};
-
-        // If amount changed, sync counterpart amount and adjust its balance
-        if (body.amount !== undefined) {
-          // Determine balance direction based on counterpart type:
-          // - Counterpart type "income" (destination side): adds money → reverse by subtracting, apply by adding
-          // - Counterpart type "transfer" (source side): deducts money → reverse by adding, apply by subtracting
-          const isCounterpartIncome = counterpart.type === "income";
-          const reverseSign = isCounterpartIncome ? -1 : 1; // reverse old effect
-          const applySign = isCounterpartIncome ? 1 : -1;   // apply new effect
-
-          if (counterpart.subAccountId) {
-            await db.subAccount.update({
-              where: { id: counterpart.subAccountId },
-              data: { balance: { increment: reverseSign * toNumber(counterpart.amount) } },
-            });
-            await db.subAccount.update({
-              where: { id: counterpart.subAccountId },
-              data: { balance: { increment: applySign * toNumber(body.amount) } },
-            });
-          } else if (counterpart.accountId) {
-            await db.account.update({
-              where: { id: counterpart.accountId },
-              data: { balance: { increment: reverseSign * toNumber(counterpart.amount) } },
-            });
-            await db.account.update({
-              where: { id: counterpart.accountId },
-              data: { balance: { increment: applySign * toNumber(body.amount) } },
-            });
-          }
-
-          counterpartUpdateData.amount = body.amount;
-        }
-
-        // If description changed, sync counterpart description
-        if (body.description !== undefined) {
-          if (existing.type === "transfer") {
-            // Editing source transfer → update destination's description
-            counterpartUpdateData.description = `Transferencia recibida: ${body.description}`;
-          } else {
-            // Editing destination income → update source's description (strip prefix)
-            counterpartUpdateData.description = body.description.replace(/^Transferencia recibida:\s*/, "");
-          }
-        }
-
-        // If date changed, sync counterpart date
-        if (body.date !== undefined) {
-          counterpartUpdateData.date = createColombiaDate(body.date.split("T")[0]);
-        }
-
-        // Apply counterpart updates if any
-        if (Object.keys(counterpartUpdateData).length > 0) {
-          await db.transaction.update({
-            where: { id: counterpart.id },
-            data: counterpartUpdateData,
-          });
-        }
+      await applyBalanceDelta(tx, {
+        accountId: newAccountId,
+        subAccountId: newSubAccountId,
+        amount: getTransactionBalanceDelta(newType, newAmount),
+      });
+      if (newType !== "transfer") {
+        await applyBudgetDelta(tx, {
+          userId: session.user.id,
+          category: newCategory,
+          subCategory: newSubCategory,
+          type: newType,
+          amount: newAmount,
+          excludeFromBudget: newExcludeFromBudget,
+        });
       }
-    }
 
-    return NextResponse.json(transaction);
+      if (shouldCreateCounterpart && destAccountId) {
+        const sourceAccount = await tx.account.findUnique({
+          where: { id: newAccountId || "" },
+          select: { name: true },
+        });
+        const createdCounterpart = await tx.transaction.create({
+          data: {
+            userId: session.user.id,
+            type: "income",
+            amount: newAmount,
+            description: `Transferencia recibida: ${newDescription}`,
+            accountId: destAccountId,
+            subAccountId: destSubAccountId,
+            category: "Otros",
+            date: newDate,
+            notes: `Transferencia desde ${sourceAccount?.name || "cuenta"}`,
+            excludeFromBudget: true,
+            relatedTransactionId: updatedPrimary.id,
+          },
+        });
+        await applyBalanceDelta(tx, {
+          accountId: destAccountId,
+          subAccountId: destSubAccountId,
+          amount: newAmount,
+        });
+        updatedPrimary = await tx.transaction.update({
+          where: { id: updatedPrimary.id },
+          data: { relatedTransactionId: createdCounterpart.id },
+          include: {
+            account: { select: { id: true, name: true, type: true, color: true } },
+            subAccount: { select: { id: true, name: true } },
+          },
+        });
+      }
+
+      return updatedPrimary;
+    });
+
+    return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof Response) return error;
     console.error("Update transaction error:", error);

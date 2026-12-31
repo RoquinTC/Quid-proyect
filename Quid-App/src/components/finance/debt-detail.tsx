@@ -3,6 +3,7 @@ import { describeDebtRate, isInstallmentDebt } from "@/lib/debts/debt-types";
 
 import { useState, useEffect, useCallback } from "react";
 import { apiFetch, formatCurrency, formatDate, toColombiaDateString } from "@/lib/api";
+import { groupByMonth } from "@/lib/finance/month-groups";
 import { useLocalSingleQuery, useLocalQuery } from "@/lib/local/hooks/queries";
 import { useAppStore } from "@/lib/store";
 import { useDataEvent } from "@/hooks/use-data-event";
@@ -46,6 +47,8 @@ import {
   CalendarDays,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { CurrencyInput } from "@/components/ui/currency-input";
@@ -142,6 +145,7 @@ export function DebtDetail() {
 
   // ── Abono history & reverse state ──
   const [showAbonoHistory, setShowAbonoHistory] = useState(false);
+  const [expandedAbonoMonths, setExpandedAbonoMonths] = useState<Record<string, boolean>>({});
   const [reversingAbonoId, setReversingAbonoId] = useState<string | null>(null);
 
   // Read selectedDebtId from sessionStorage after mount (avoids SSR/hydration issues)
@@ -1748,9 +1752,53 @@ export function DebtDetail() {
                 <p className="text-sm text-gray-400">No hay abonos registrados</p>
               </div>
             ) : (
-              debt.abonos
-                .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-                .map((abono) => {
+              <div className="space-y-2">
+                {groupByMonth(
+                  [...debt.abonos].sort(
+                    (a, b) =>
+                      new Date(b.createdAt).getTime() -
+                      new Date(a.createdAt).getTime()
+                  ),
+                  (abono) => abono.date
+                ).map((group, groupIndex) => {
+                  const isMonthOpen =
+                    expandedAbonoMonths[group.key] ?? groupIndex === 0;
+                  const groupTotal = group.items
+                    .filter((a) => !a.isReversed)
+                    .reduce((sum, a) => sum + a.totalAmount, 0);
+                  return (
+                    <div
+                      key={group.key}
+                      className="overflow-hidden rounded-xl border border-gray-100 dark:border-gray-800"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAbonoMonths((prev) => ({
+                            ...prev,
+                            [group.key]: !isMonthOpen,
+                          }))
+                        }
+                        className="flex w-full items-center justify-between gap-2 bg-gray-50 px-3 py-2 text-left dark:bg-gray-800/50"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                          {isMonthOpen ? (
+                            <ChevronDown className="size-3.5 text-gray-400" />
+                          ) : (
+                            <ChevronRight className="size-3.5 text-gray-400" />
+                          )}
+                          {group.label}
+                          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                            {group.items.length}
+                          </Badge>
+                        </span>
+                        <span className="text-[11px] font-medium text-gray-500">
+                          {formatCurrency(groupTotal)}
+                        </span>
+                      </button>
+                      {isMonthOpen && (
+                        <div className="space-y-2 p-2">
+                          {group.items.map((abono) => {
                   const isReversing = reversingAbonoId === abono.id;
                   const accountName = getAccountName(abono.accountId);
                   const subAccountName = getSubAccountName(abono.accountId, abono.subAccountId);
@@ -1826,7 +1874,13 @@ export function DebtDetail() {
                       )}
                     </div>
                   );
-                })
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
 

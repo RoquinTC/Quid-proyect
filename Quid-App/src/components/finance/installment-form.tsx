@@ -34,7 +34,9 @@ interface InstallmentFormProps {
 
 export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, onSuccess }: InstallmentFormProps) {
   const isEditing = !!editInstallment;
-  const hasPayments = editInstallment ? editInstallment.paidAmount > 0 : false;
+  const hasPayments = editInstallment
+    ? editInstallment.paidAmount > 0 || editInstallment.isPaid
+    : false;
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -128,18 +130,23 @@ export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, o
 
       if (isEditing && editInstallment) {
         // EDIT mode
+        const editBody: Record<string, unknown> = {
+          description,
+          purchaseDate,
+          accountId: accountIdToSave || null,
+          subAccountId: subAccountIdToSave || null,
+          category: finalCategory || null,
+          subCategory: subCategory || null,
+        };
+        // En una compra con pagos el monto y el número de cuotas no se tocan;
+        // el formulario solo envía los datos descriptivos y de cuenta.
+        if (!hasPayments) {
+          editBody.totalAmount = parseFloat(totalAmount);
+          editBody.totalInstallments = parseInt(totalInstallments);
+        }
         await apiFetch(`/api/installments/${editInstallment.id}`, {
           method: "PUT",
-          body: JSON.stringify({
-            description,
-            totalAmount: parseFloat(totalAmount),
-            totalInstallments: parseInt(totalInstallments),
-            purchaseDate,
-            accountId: accountIdToSave || null,
-            subAccountId: subAccountIdToSave || null,
-            category: finalCategory || null,
-            subCategory: subCategory || null,
-          }),
+          body: JSON.stringify(editBody),
         });
       } else {
         // CREATE mode

@@ -35,8 +35,27 @@ export async function PUT(
       return NextResponse.json({ error: "Cuota no encontrada" }, { status: 404 });
     }
 
-    if (existing.isPaid) {
-      return NextResponse.json({ error: "No se puede editar una cuota ya pagada" }, { status: 400 });
+    // F-70 · Una cuota pagada sí puede corregir datos descriptivos (nombre,
+    // cuenta, categoría, fecha). El monto y el número de cuotas siguen
+    // bloqueados más abajo si ya hay pagos registrados.
+    if (body.accountId) {
+      const account = await db.account.findFirst({
+        where: { id: body.accountId, userId: session.user.id },
+      });
+      if (!account) {
+        return NextResponse.json({ error: "Cuenta no encontrada" }, { status: 400 });
+      }
+      if (body.subAccountId) {
+        const subAccount = await db.subAccount.findFirst({
+          where: { id: body.subAccountId, accountId: body.accountId },
+        });
+        if (!subAccount) {
+          return NextResponse.json(
+            { error: "La subcuenta no pertenece a la cuenta seleccionada" },
+            { status: 400 }
+          );
+        }
+      }
     }
 
     const updateData: Record<string, unknown> = {};

@@ -56,6 +56,11 @@ interface TransactionFormProps {
     notes?: string | null;
     excludeFromBudget?: boolean | null;
     receiptUrl?: string | null;
+    relatedTransactionId?: string | null;
+    transferToAccountId?: string | null;
+    transferToSubAccountId?: string | null;
+    transferToAccount?: { id: string } | null;
+    isTransferCounterpart?: boolean;
   } | null;
   onSuccess?: () => void | Promise<void>;
   /**
@@ -108,6 +113,7 @@ export function TransactionForm({
   const [notes, setNotes] = useState(editTransaction?.notes || "");
   const [excludeFromBudget, setExcludeFromBudget] = useState(editTransaction?.excludeFromBudget || false);
   const [receiptUrl, setReceiptUrl] = useState<string | null>(editTransaction?.receiptUrl || null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Categories from API
   const [categories, setCategories] = useState<CategoryData[]>([]);
@@ -116,6 +122,14 @@ export function TransactionForm({
 
   const isEditing = !!editTransaction;
   const isMobile = useIsMobile();
+  // Los pagos de deuda (cuotas, tarjeta, préstamos y abonos) tienen un
+  // contrapeso en la deuda. El monto y el tipo solo se cambian reversando el
+  // pago desde Deudas; el resto de campos sí se puede corregir aquí.
+  const isDebtLinked =
+    Boolean(editTransaction?.notes?.includes("installmentIds:")) ||
+    editTransaction?.category === "Pago Tarjeta de Crédito";
+  const transferNeedsDestination =
+    type === "transfer" && !(isEditing && isDebtLinked);
 
   // F-03 · El monto acepta aritmética (12000/3, 2500+1800, (1200+800)*2).
   // Se evalúa de forma segura (sin eval) y el resultado se muestra al usuario
@@ -158,11 +172,22 @@ export function TransactionForm({
 
   useEffect(() => {
     if (editTransaction) {
+      setErrorMsg(null);
       setType(editTransaction.type);
       setAmount(maskAmountInput(editTransaction.amount.toString()));
       setDescription(editTransaction.description);
       setAccountId(editTransaction.accountId || "");
       setSubAccountId(editTransaction.subAccountId || "");
+      setToAccountId(
+        editTransaction.type === "transfer"
+          ? editTransaction.transferToAccountId || editTransaction.transferToAccount?.id || ""
+          : ""
+      );
+      setToSubAccountId(
+        editTransaction.type === "transfer"
+          ? editTransaction.transferToSubAccountId || ""
+          : ""
+      );
       setCategory(editTransaction.category || "");
       setSubCategory(editTransaction.subCategory || "");
       setDate(toColombiaDateString(editTransaction.date));
@@ -175,11 +200,12 @@ export function TransactionForm({
   }, [editTransaction, defaultDescription]);
 
   useEffect(() => {
+    if (isEditing) return;
     if (defaultAccountId) setAccountId(defaultAccountId);
     // Al abrir, el botón que abrió el formulario manda: "Ingreso" debe abrir
     // en ingreso aunque la vez anterior se haya cambiado el tipo a mano.
     if (open && defaultType) setType(defaultType);
-  }, [defaultAccountId, defaultType, open]);
+  }, [defaultAccountId, defaultType, open, isEditing]);
 
   const fetchAccounts = useCallback(async () => {
     try {
@@ -285,22 +311,25 @@ export function TransactionForm({
   }, [suggestion, accountTouched, isEditing, type, accounts]);
 
   const handleSubmit = async () => {
-    if (!description) return;
+    setErrorMsg(null);
+    const fail = (message: string) => {
+      setErrorMsg(message);
+      toast.error(message);
+    };
+    if (!description.trim()) return fail("Escribe una descripción para el movimiento.");
     if (!parsedAmount.ok) {
-      toast.error("Monto no válido", { description: parsedAmount.error });
-      return;
+      return fail(parsedAmount.error || "Monto no válido");
     }
     if (parsedAmount.value <= 0) {
-      toast.error("El monto debe ser mayor que cero");
-      return;
+      return fail("El monto debe ser mayor que cero");
     }
-    if (type !== "transfer" && !accountId) return;
-    if (type === "transfer" && (!accountId || !toAccountId)) return;
-    if (isSameTransferTarget) {
-      toast.error("El origen y el destino son el mismo lugar", {
-        description: "Escoge otro bolsillo o la cuenta principal para mover el dinero.",
-      });
-      return;
+    if (type !== "transfer" && !accountId) return fail("Elige una cuenta.");
+    if (type === "transfer" && !accountId) return fail("Elige la cuenta origen.");
+    if (transferNeedsDestination && !toAccountId) {
+      return fail("Elige la cuenta destino de la transferencia.");
+    }
+    if (transferNeedsDestination && isSameTransferTarget) {
+      return fail("El origen y el destino son el mismo lugar.");
     }
     setLoading(true);
     try {
@@ -329,6 +358,12 @@ export function TransactionForm({
             notes: notes || null,
             excludeFromBudget,
             receiptUrl,
+            transferToAccountId:
+              type === "transfer" && transferNeedsDestination ? toAccountId : null,
+            transferToSubAccountId:
+              type === "transfer" && transferNeedsDestination
+                ? destinationSubAccountId
+                : null,
           }),
         });
       } else {
@@ -378,6 +413,12 @@ export function TransactionForm({
       resetForm();
     } catch (error) {
       console.error("Error saving transaction:", error);
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "No se pudo guardar el movimiento. Intenta de nuevo.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -386,6 +427,7 @@ export function TransactionForm({
   const resetForm = () => {
     setAmount("");
     setDescription("");
+    setAccountId(defaultAccountId || "");
     setCategory("");
     setSubCategory("");
     setDate(getColombiaTodayString());
@@ -396,12 +438,20 @@ export function TransactionForm({
     setNotes("");
     setExcludeFromBudget(false);
     setReceiptUrl(null);
+    setErrorMsg(null);
     setUseCustomCategory(false);
     setCustomCategory("");
     // La siguiente transacción vuelve a aceptar sugerencia por categoría.
     setAccountTouched(false);
     setSuggestion(null);
   };
+
+  // Al cerrar (guardar o cancelar) el formulario vuelve limpio. Antes, al
+  // cancelar una edición y abrir una creación, quedaban los datos de la edición.
+  useEffect(() => {
+    if (!open) resetForm();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   /**
    * F-48 · Chips de cuenta en lugar de un dropdown.
@@ -464,12 +514,13 @@ export function TransactionForm({
     value: string,
     onChange: (val: string) => void,
     subs: SubAccount[],
-    suggestedSubAccountId?: string | null
+    suggestedSubAccountId?: string | null,
+    label = "Bolsillo (opcional)"
   ) => {
     if (!parentAccountId || subs.length === 0) return null;
     return (
       <div className="space-y-2">
-        <Label>Bolsillo (opcional)</Label>
+        <Label>{label}</Label>
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
@@ -523,14 +574,23 @@ export function TransactionForm({
           return (
             <button
               key={t.id}
+              type="button"
+              disabled={isEditing && isDebtLinked}
               onClick={() => {
+                if (isEditing && isDebtLinked) return;
+                if (t.id !== type) {
+                  setCategory("");
+                  setSubCategory("");
+                  setUseCustomCategory(false);
+                  setCustomCategory("");
+                  if (t.id !== "transfer") {
+                    setToAccountId("");
+                    setToSubAccountId("");
+                  }
+                }
                 setType(t.id);
-                setCategory("");
-                setSubAccountId("");
-                setToAccountId("");
-                setToSubAccountId("");
               }}
-              className={`flex-1 py-3 rounded-xl text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+              className={`flex-1 py-3 rounded-xl text-xs font-medium flex flex-col items-center gap-1 transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                 isActive
                   ? t.color === "emerald"
                     ? "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 border-2 border-emerald-300"
@@ -546,6 +606,14 @@ export function TransactionForm({
           );
         })}
       </div>
+
+      {isEditing && isDebtLinked && (
+        <p className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] leading-snug text-blue-700 dark:border-blue-900/40 dark:bg-blue-950/30 dark:text-blue-300">
+          Este movimiento es un pago de deuda. Puedes cambiar la cuenta, la fecha,
+          la categoría, la descripción o las notas. Para cambiar el monto o el
+          tipo, revierte el pago en Deudas y regístralo de nuevo.
+        </p>
+      )}
 
       {/* F-39 · Pago = obligación futura, no gasto ya hecho.
           Va como enlace aparte para no apretar los tres tipos en móvil y
@@ -588,6 +656,7 @@ export function TransactionForm({
             autoComplete="off"
             placeholder="0 o una operación: 12000/3"
             value={amount}
+            disabled={isEditing && isDebtLinked}
             onChange={(e) => {
               const raw = e.target.value;
               // La calculadora admite operadores (12000/3): si hay alguno se
@@ -595,7 +664,7 @@ export function TransactionForm({
               const hasOperator = /[+\-*/()]/.test(raw);
               setAmount(hasOperator ? raw : maskAmountInput(raw));
             }}
-            className="pl-7 pr-10 text-xl font-bold rounded-xl h-14"
+            className="pl-7 pr-10 text-xl font-bold rounded-xl h-14 disabled:cursor-not-allowed disabled:opacity-60"
           />
           {amount !== "" && (
             <button
@@ -688,23 +757,45 @@ export function TransactionForm({
             (v) => {
               setAccountId(v);
               setAccountTouched(true);
+              // El bolsillo pertenece a la cuenta anterior: al cambiarla hay
+              // que soltarlo para no guardar un bolsillo de otra cuenta.
+              setSubAccountId("");
             },
             "Desde cuenta"
           )}
-          {renderSubAccountChips(accountId, subAccountId, setSubAccountId, subAccounts)}
-          {renderAccountChips(
-            toAccountId,
-            (v) => {
-              setToAccountId(v);
-              setAccountTouched(true);
-            },
-            "Hacia cuenta"
+          {renderSubAccountChips(
+            accountId,
+            subAccountId,
+            setSubAccountId,
+            subAccounts,
+            null,
+            "Bolsillo origen (opcional)"
           )}
-          {renderSubAccountChips(toAccountId, toSubAccountId, setToSubAccountId, toSubAccounts)}
-          {isSameTransferTarget && (
-            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
-              El origen y destino son iguales. Puedes mover de un bolsillo a la cuenta principal, de la cuenta principal a un bolsillo o entre bolsillos distintos.
-            </p>
+          {transferNeedsDestination && (
+            <>
+              {renderAccountChips(
+                toAccountId,
+                (v) => {
+                  setToAccountId(v);
+                  setAccountTouched(true);
+                  setToSubAccountId("");
+                },
+                "Hacia cuenta"
+              )}
+              {renderSubAccountChips(
+                toAccountId,
+                toSubAccountId,
+                setToSubAccountId,
+                toSubAccounts,
+                null,
+                "Bolsillo destino (opcional)"
+              )}
+              {isSameTransferTarget && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
+                  El origen y destino son iguales. Puedes mover de un bolsillo a la cuenta principal, de la cuenta principal a un bolsillo o entre bolsillos distintos.
+                </p>
+              )}
+            </>
           )}
         </>
       ) : (
@@ -841,9 +932,17 @@ export function TransactionForm({
       )}
 
       {/* Submit */}
+      {errorMsg && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 dark:border-rose-900/40 dark:bg-rose-950/30"
+        >
+          <span className="text-xs text-rose-700 dark:text-rose-300">{errorMsg}</span>
+        </div>
+      )}
       <Button
         onClick={handleSubmit}
-        disabled={loading || !parsedAmount.ok || parsedAmount.value <= 0 || !description || (!accountId && type !== "transfer") || (type === "transfer" && (!accountId || !toAccountId || isSameTransferTarget))}
+        disabled={loading || !parsedAmount.ok || parsedAmount.value <= 0 || !description || (!accountId && type !== "transfer") || (type === "transfer" && (!accountId || (transferNeedsDestination && (!toAccountId || isSameTransferTarget))))}
         className={`w-full rounded-xl h-12 text-sm font-semibold ${
           type === "income"
             ? "bg-gradient-to-r from-emerald-600 to-teal-500"

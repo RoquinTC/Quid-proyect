@@ -170,6 +170,8 @@ export const transactionUpdateSchema = z.object({
   isRecurring: z.boolean().optional(),
   excludeFromBudget: z.boolean().nullable().optional(),
   receiptUrl: z.string().nullable().optional(),
+  transferToAccountId: z.string().nullable().optional(),
+  transferToSubAccountId: z.string().nullable().optional(),
 });
 
 // ============================================

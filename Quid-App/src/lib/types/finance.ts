@@ -77,6 +77,15 @@ export interface Transaction {
   account?: { id: string; name: string; color: string } | null;
   subAccount?: { id: string; name: string; color?: string | null } | null;
   transferToAccount?: { id: string; name: string; color: string } | null;
+  transferToAccountId?: string | null;
+  transferToSubAccountId?: string | null;
+  relatedTransaction?: {
+    id: string;
+    type: string;
+    accountId: string | null;
+    subAccountId: string | null;
+    description: string;
+  } | null;
   transferFromAccount?: { id: string; name: string; color: string } | null;
   isTransferCounterpart?: boolean;
   // Creator info for shared accounts

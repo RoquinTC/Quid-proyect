@@ -720,3 +720,50 @@ F-26/F-27 (pareja y workspaces).
   `components/finance/debt-detail.tsx`,
   `components/finance/installment-plan.tsx`, tests y docs.
   **940 pruebas en 65 archivos.**
+
+**F-70 · edición completa de historiales y agrupación por mes (hecho 2026-12-31)**:
+- **Editar todo el historial** (petición del dueño): el botón *Editar* del
+  historial de cuentas, bolsillos, cuotas, compras de tarjeta y préstamos abre
+  el formulario completo. Antes la edición estaba partida entre un formulario
+  inline antiguo y un modal parcial.
+- **`PUT /api/transactions/[id]` reescrito**: revierte y reaplica saldos y
+  presupuestos; permite cambiar cuenta/bolsillo, descripción, monto, fecha,
+  categoría/subcategoría, notas y recibo; convierte **gasto ↔ transferencia ↔
+  ingreso** creando o eliminando la contraparte, y permite cambiar el destino
+  (cuenta y bolsillo) de una transferencia. Al editar la pata de **ingreso**
+  de una transferencia se sincronizan monto, fecha y descripción base de ambas
+  patas; el origen y el destino no pueden quedar en el mismo lugar.
+  `GET /api/transactions` enriquece `transferToAccountId`,
+  `transferToSubAccountId` y `relatedTransaction` para precargar el formulario.
+- **Pagos de deuda** (`notes` con `installmentIds:` o categoría *Pago Tarjeta
+  de Crédito*): bloquean en servidor y en formulario el cambio de monto o tipo
+  (hay que reversar el pago desde Deudas y registrarlo de nuevo); sí permiten
+  corregir cuenta, fecha, categoría, descripción y notas. El formulario lo
+  explica en un aviso azul y deshabilita los controles.
+- **Cuotas**: una cuota **pagada** ya se puede editar en descripción, cuenta,
+  bolsillo, categoría y fecha; monto y número de cuotas siguen bloqueados si
+  hay pagos registrados. El formulario deja de enviar `totalAmount` y
+  `totalInstallments` en una compra con pagos.
+- **Historiales agrupados por mes/año** (`lib/finance/month-groups.ts`, con
+  pruebas): cuentas, bolsillos, cuotas vencidas/próximas de préstamos, cuotas
+  pagadas y **Historial de Abonos** se dividen en secciones desplegables
+  (`Enero 2027`, `Diciembre 2026`…). En el historial de cuentas el último mes
+  arranca abierto; en próximas cuotas de préstamos solo el mes más cercano; en
+  pagos confirmados recurrentes los meses arrancan cerrados (ya existía). Los
+  totales/netos por mes salen de `groupTransactionsByMonth`, no de la vista.
+- **Bolsillos**: “Movimientos recientes” (solo 8) se reemplazó por el
+  **Historial del bolsillo** completo (hasta 200 movimientos del ciclo),
+  agrupado por mes y editable con el lápiz o tocando la fila.
+- Archivos tocados: `api/transactions/route.ts`,
+  `api/transactions/[id]/route.ts`, `api/installments/[id]/route.ts`,
+  `lib/validations.ts`, `lib/types/finance.ts`,
+  `lib/finance/month-groups.ts`, `components/finance/account-detail.tsx`,
+  `components/finance/transaction-form.tsx`,
+  `components/finance/installment-plan.tsx`,
+  `components/finance/installment-form.tsx`,
+  `components/finance/debt-detail.tsx`, tests y docs.
+  Tests nuevos: `finance-month-groups.test.ts` (4), `transaction-edit.test.ts`
+  (7). **951 pruebas en 67 archivos.** Verificado en pantalla: convertir un
+  gasto en transferencia, reasignar un gasto de bolsillo a otra cuenta y
+  bolsillo, corregir un pago de deuda, editar una cuota pagada, agrupar
+  tarjeta/crédito/abonos y expandir los meses de recurrentes.
