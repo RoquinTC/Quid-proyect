@@ -2,6 +2,10 @@
 
 import { formatCurrency } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import {
+  getPaymentMeta,
+  isInternalNotes,
+} from "@/lib/finance/payment-metadata";
 
 // ─── Types ───
 
@@ -17,6 +21,8 @@ interface InstallmentDetail {
 
 interface TransactionNotesProps {
   notes: string | null | undefined;
+  /** F-70b · Metadatos internos del pago (columna `internalMeta`). */
+  meta?: string | null;
   isCcPayment?: boolean;
   /** Text size variant: "sm" for account-detail compact view, "md" for transaction-list */
   size?: "sm" | "md";
@@ -108,8 +114,11 @@ function getCategoryClass(category: string | null): string {
 
 // ─── Component ───
 
-export function TransactionNotes({ notes, isCcPayment, size = "sm" }: TransactionNotesProps) {
-  if (!notes) return null;
+export function TransactionNotes({ notes, meta, isCcPayment, size = "sm" }: TransactionNotesProps) {
+  if (!notes && !meta) return null;
+  const paymentMeta = getPaymentMeta(notes, meta);
+  // Nota escrita por la persona (nunca el payload interno de pagos).
+  const userNote = notes && !isInternalNotes(notes) ? notes : null;
 
   const isSmall = size === "sm";
   const textXs = isSmall ? "text-[11px]" : "text-xs";
@@ -118,71 +127,100 @@ export function TransactionNotes({ notes, isCcPayment, size = "sm" }: Transactio
   const badgePx = isSmall ? "px-1 py-0" : "px-1.5 py-0.5";
   const rowPad = isSmall ? "py-1 px-1.5" : "py-1.5 px-2";
 
-  // CC payment with structured installment details
-  if (isCcPayment || isCcPaymentNotes(notes)) {
-    const details = parseCcPaymentDetails(notes);
+  const plainNotes = userNote ? (
+    <div className="col-span-2">
+      <span className={`${textXs} text-gray-400 uppercase tracking-wider`}>Notas</span>
+      <span className={`block ${textSm} text-gray-700 dark:text-gray-300`}>
+        {userNote}
+      </span>
+    </div>
+  ) : null;
 
-    if (details.length > 0) {
+  // Pago de cuota(s) con desglose estructurado (metadato nuevo o payload viejo).
+  if (paymentMeta?.kind === "installment_payment" || isCcPayment) {
+    const details =
+      paymentMeta?.kind === "installment_payment"
+        ? paymentMeta.details
+        : notes
+          ? parseCcPaymentDetails(notes)
+          : [];
+
+    const visibleDetails = details.filter((detail) => detail.amount > 0);
+    if (visibleDetails.length > 0) {
       return (
-        <div className="col-span-2">
-          <span className={`${textXs} text-gray-400 uppercase tracking-wider font-medium`}>
-            Cuotas pagadas
-          </span>
-          <div className="mt-1 space-y-0.5">
-            {details.map((detail, idx) => (
-              <div
-                key={idx}
-                className={`flex items-center justify-between ${rowPad} bg-gray-50 dark:bg-gray-700/50 rounded-lg`}
-              >
-                <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                  <span className={`${textSm} font-medium text-gray-700 dark:text-gray-300 truncate`}>
-                    {detail.description}
-                  </span>
-                  <Badge
-                    variant="outline"
-                    className={`${badgeText} ${badgePx} h-4 rounded-md border-0 shrink-0 ${getCategoryClass(detail.category)}`}
-                  >
-                    {detail.subCategory && detail.subCategory !== detail.category
-                      ? detail.subCategory
-                      : detail.category || "Otros"}
-                  </Badge>
-                  {detail.totalInstallments > 1 && (
-                    <span className={`${textXs} text-gray-400 shrink-0`}>
-                      {detail.currentInstallment}/{detail.totalInstallments}
+        <div className="col-span-2 space-y-1">
+          <div>
+            <span className={`${textXs} text-gray-400 uppercase tracking-wider font-medium`}>
+              Cuotas pagadas
+            </span>
+            <div className="mt-1 space-y-0.5">
+              {visibleDetails.map((detail, idx) => (
+                <div
+                  key={idx}
+                  className={`flex items-center justify-between ${rowPad} bg-gray-50 dark:bg-gray-700/50 rounded-lg`}
+                >
+                  <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                    <span className={`${textSm} font-medium text-gray-700 dark:text-gray-300 truncate`}>
+                      {detail.description}
                     </span>
-                  )}
+                    <Badge
+                      variant="outline"
+                      className={`${badgeText} ${badgePx} h-4 rounded-md border-0 shrink-0 ${getCategoryClass(detail.category)}`}
+                    >
+                      {detail.subCategory && detail.subCategory !== detail.category
+                        ? detail.subCategory
+                        : detail.category || "Otros"}
+                    </Badge>
+                    {detail.totalInstallments > 1 && (
+                      <span className={`${textXs} text-gray-400 shrink-0`}>
+                        {detail.currentInstallment}/{detail.totalInstallments}
+                      </span>
+                    )}
+                  </div>
+                  <span className={`${textSm} font-bold text-gray-600 dark:text-gray-400 ml-2 shrink-0`}>
+                    {formatCurrency(detail.amount)}
+                  </span>
                 </div>
-                <span className={`${textSm} font-bold text-gray-600 dark:text-gray-400 ml-2 shrink-0`}>
-                  {formatCurrency(detail.amount)}
-                </span>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+          {userNote && (
+            <div>
+              <span className={`${textXs} text-gray-400 uppercase tracking-wider`}>Notas</span>
+              <span className={`block ${textSm} text-gray-700 dark:text-gray-300`}>
+                {userNote}
+              </span>
+            </div>
+          )}
         </div>
       );
     }
+    // Payload interno sin desglose legible (filas viejas): nunca se muestra
+    // crudo; si hay una nota de la persona, se muestra como nota normal.
+    return plainNotes;
   }
 
-  // Abono (capital payment) notes
-  if (isAbonoNotes(notes)) {
-    const { names } = parseAbonoNotes(notes);
+  // Abono a capital
+  if (paymentMeta?.kind === "abono") {
+    const names = paymentMeta.names;
+    if (names.length === 0) return plainNotes;
     return (
-      <div className="col-span-2">
-        <span className={`${textXs} text-gray-400 uppercase tracking-wider`}>Notas</span>
-        <span className={`block ${textSm} text-gray-700 dark:text-gray-300`}>
-          Abono a capital: {names.join(", ")}
-        </span>
+      <div className="col-span-2 space-y-1">
+        <div>
+          <span className={`${textXs} text-gray-400 uppercase tracking-wider`}>Notas</span>
+          <span className={`block ${textSm} text-gray-700 dark:text-gray-300`}>
+            Abono a capital: {names.join(", ")}
+          </span>
+        </div>
+        {userNote && (
+          <span className={`block ${textSm} text-gray-700 dark:text-gray-300`}>
+            {userNote}
+          </span>
+        )}
       </div>
     );
   }
 
-  // Regular notes — just display as text
-  return (
-    <div className="col-span-2">
-      <span className={`${textXs} text-gray-400 uppercase tracking-wider`}>Notas</span>
-      <span className={`block ${textSm} text-gray-700 dark:text-gray-300`}>
-        {notes}
-      </span>
-    </div>
-  );
+  // Notas normales (las internas viejas ya quedaron fuera de userNote).
+  return plainNotes;
 }

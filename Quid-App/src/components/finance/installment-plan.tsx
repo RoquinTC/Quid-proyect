@@ -1242,7 +1242,16 @@ export function InstallmentPlan({
                     </span>
                   </div>
                   <span className="text-xs text-gray-400">
-                    {formatCurrency(paidInstallments.reduce((sum, i) => sum + i.paidAmount, 0))}
+                    {/* F-70b · El total suma el capital de cada cuota pagada (lo
+                        mismo que muestra cada fila), no `paidAmount`: éste puede
+                        incluir intereses, cargos o un abono aplicado a la cuota y
+                        hacía que una sola cuota de $100.000 mostrara $200.000. */}
+                    {formatCurrency(
+                      paidInstallments.reduce(
+                        (sum, i) => sum + getEffectiveInstallmentCapital(i),
+                        0
+                      )
+                    )}
                   </span>
                 </div>
               </CardContent>
@@ -1264,7 +1273,7 @@ export function InstallmentPlan({
                     const isMonthExpanded =
                       expandedPaidMonths[group.key] ?? groupIndex === 0;
                     const monthTotal = group.items.reduce(
-                      (sum, inst) => sum + inst.paidAmount,
+                      (sum, inst) => sum + getEffectiveInstallmentCapital(inst),
                       0
                     );
 

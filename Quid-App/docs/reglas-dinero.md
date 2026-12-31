@@ -265,6 +265,39 @@ patrimonio; una transferencia solo lo cambia de bolsillo.
   (ingresos − egresos, con transferencias contadas como salida de la cuenta)
   salen de esa función, no de la vista.
 
+### F-70b · reglas corregidas
+
+- **Compra con pagos**: una compra en cuotas son varias filas (1/6 pagada, 2/6
+  pendiente…). Se considera que **ya tiene pagos** si la fila tiene
+  `paidAmount > 0`, `isPaid` o `currentInstallment > 1`
+  (`purchaseHasRecordedPayments`). En ese caso `totalAmount` y
+  `totalInstallments` no se pueden cambiar ni por UI ni por API; solo datos
+  descriptivos y la cuenta/bolsillo. Cambiarlos descuadraría cuotas, saldo de
+  la compra, deuda y presupuesto.
+- **Total de "Cuotas Pagadas"**: se suma el capital de cada cuota pagada
+  (`getEffectiveInstallmentCapital`), lo mismo que muestra la fila; no
+  `paidAmount` (que puede incluir interés, otros cargos o un abono aplicado a
+  la cuota).
+- **Metadatos internos de pagos**: los `installmentIds` y el desglose de
+  cuotas/abono se guardan en `Transaction.internalMeta` (JSON), nunca en
+  `notes`. `notes` es solo para notas de la persona. Las filas viejas con el
+  payload dentro de `notes` se leen con `lib/finance/payment-metadata.ts`, se
+  ocultan y se migran a `internalMeta` al editarlas.
+- **Cuenta de un pago**: cambiar la cuenta/bolsillo de un pago de deuda
+  actualiza también la cuota pagada y las siguientes de la misma compra (para
+  que "Paga desde" no muestre la cuenta vieja); en un abono actualiza el
+  registro del abono y las cuotas abonadas.
+- **Comprometido (safe-to-spend)**: solo cuentan los pagos pendientes con fecha
+  de hoy en adelante hasta el fin del período. Los vencidos siguen visibles en
+  Recurrentes, pero no se restan otra vez del período vigente.
+- **Un solo período para Inicio, Presupuestos y análisis**: todos usan
+  `getBudgetPeriod` (día de corte, modo quincenal, festivos). Al cambiar de
+  período, `GET /api/budgets` recalcula `spent` desde los movimientos reales y
+  actualiza `lastResetDate`; un movimiento con fecha de otro período no toca
+  el `spent` vigente (`applyBudgetDelta` verifica la fecha). Las cuotas de
+  tarjeta cuentan en el período en que **vencen** (`nextPaymentDate`), igual
+  en `spending-income`, recálculo y `unbudgeted`.
+
 ---
 
 ## 9. Si vas a tocar cálculos de dinero

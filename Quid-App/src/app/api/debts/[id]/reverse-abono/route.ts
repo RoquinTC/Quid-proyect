@@ -128,6 +128,7 @@ export async function POST(
           subCategory: item.subCategory,
           type: "expense",
           amount: -item.amount,
+          date: abono.date,
         });
       }
 

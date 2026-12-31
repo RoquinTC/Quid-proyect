@@ -1525,8 +1525,8 @@ export function AccountDetail() {
                                                         {formatDate(tx.date)}
                                                       </span>
                                                     </div>
-                                                    {tx.notes && (
-                                                      <TransactionNotes notes={tx.notes} size="sm" />
+                                                    {(tx.notes || tx.internalMeta) && (
+                                                      <TransactionNotes notes={tx.notes} meta={tx.internalMeta} size="sm" />
                                                     )}
                                                     {tx.user && tx.user.name && tx.userId && tx.userId !== session?.user?.id && (
                                                       <div>
@@ -2288,8 +2288,8 @@ export function AccountDetail() {
                                         </div>
                                       </div>
                                     )}
-                                    {tx.notes && (
-                                      <TransactionNotes notes={tx.notes} size="md" />
+                                    {(tx.notes || tx.internalMeta) && (
+                                      <TransactionNotes notes={tx.notes} meta={tx.internalMeta} size="md" />
                                     )}
                                   </div>
 

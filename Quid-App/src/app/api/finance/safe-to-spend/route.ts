@@ -77,7 +77,8 @@ export async function GET() {
             scheduledDate: p.scheduledDate,
             status: "pending",
           },
-          period.end
+          period.end,
+          now
         )
       )
       .map((p) => ({

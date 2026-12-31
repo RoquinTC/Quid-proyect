@@ -88,13 +88,30 @@ describe("computeSafeToSpend", () => {
     expect(r.overBudget).toBe(true);
   });
 
-  it("cuenta los vencidos como comprometidos", () => {
+  it("no cuenta los pagos con fecha pasada como comprometidos del período", () => {
     const r = computeSafeToSpend({
       ...base,
       budgets: [{ amount: 300000, spent: 0 }],
       pendingPayments: [pago(-5, { amount: 30000 })],
     });
-    expect(r.committed).toBe(30000);
+    expect(r.committed).toBe(0);
+    expect(r.available).toBe(300000);
+  });
+
+  it("suma solo los pagos de hoy en adelante dentro del período", () => {
+    const r = computeSafeToSpend({
+      ...base,
+      budgets: [{ amount: 300000, spent: 0 }],
+      pendingPayments: [
+        pago(-5, { amount: 30000 }),
+        pago(0, { amount: 10000 }),
+        pago(3, { amount: 20000 }),
+        pago(20, { amount: 5000 }),
+        pago(45, { amount: 7000 }),
+      ],
+    });
+    expect(r.committed).toBe(35000);
+    expect(r.available).toBe(265000);
   });
 
   it("NO suma ingresos pendientes", () => {

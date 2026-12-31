@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { toNumber } from "@/lib/decimal-serializer";
 import { validateBody, installmentUpdateSchema } from "@/lib/validations";
 import { applyCreditInstallmentBudgetImpact } from "@/lib/budget-impact";
+import { purchaseHasRecordedPayments } from "@/lib/installment-payment";
 
 export async function PUT(
   req: NextRequest,
@@ -34,6 +35,10 @@ export async function PUT(
     if (!existing || existing.debt.userId !== session.user.id) {
       return NextResponse.json({ error: "Cuota no encontrada" }, { status: 404 });
     }
+
+    // Una compra tiene pagos si esta fila ya se pagó o si es una cuota
+    // posterior (currentInstallment > 1, creada tras pagar la anterior).
+    const hasPayments = purchaseHasRecordedPayments(existing);
 
     // F-70 · Una cuota pagada sí puede corregir datos descriptivos (nombre,
     // cuenta, categoría, fecha). El monto y el número de cuotas siguen
@@ -69,7 +74,7 @@ export async function PUT(
     if (body.purchaseDate !== undefined) updateData.purchaseDate = new Date(body.purchaseDate);
 
     // Financial fields: only editable if no payments have been made (paidAmount === 0)
-    if (toNumber(existing.paidAmount) === 0) {
+    if (!hasPayments) {
       if (body.totalAmount !== undefined) {
         const newTotal = typeof body.totalAmount === "string" ? parseFloat(body.totalAmount) : body.totalAmount;
         if (isNaN(newTotal) || newTotal <= 0) {
@@ -106,7 +111,7 @@ export async function PUT(
     }
 
     // If totalAmount changed, update the debt balance (diff)
-    if (updateData.totalAmount !== undefined && toNumber(existing.paidAmount) === 0) {
+    if (updateData.totalAmount !== undefined && !hasPayments) {
       const diff = (updateData.totalAmount as number) - toNumber(existing.totalAmount);
       if (diff !== 0) {
         await db.debt.update({

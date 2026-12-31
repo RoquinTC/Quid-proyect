@@ -11,6 +11,7 @@ import { validateBody, debtPaySchema } from "@/lib/validations";
 import { adjustBudgetSpent, applyCreditInstallmentBudgetImpact } from "@/lib/budget-impact";
 import { verifyEntityMutationAccess } from "@/lib/auth-guards";
 import { applyBalanceDelta } from "@/lib/finance-ledger";
+import { serializePaymentMeta } from "@/lib/finance/payment-metadata";
 import {
   getEffectiveInstallmentCapital,
   getNextInstallmentCapital,
@@ -497,10 +498,13 @@ export async function POST(
       for (const group of Object.values(accountGroups)) {
         if (!group.accountId) continue;
 
-        // Build a structured notes string with installment details for the expandable UI
-        // Include installmentIds prefix for reverse-pay to find them easily
-        const detailsJson = JSON.stringify(group.details);
-        const notesWithIds = `installmentIds:${group.installmentIds.join(",")} | ${detailsJson}`;
+        // F-70b · El desglose de cuotas pagadas va en `internalMeta` (columna
+        // aparte) y no en `notes`; así no aparece ni se edita en Notas.
+        const internalMeta = serializePaymentMeta({
+          kind: "installment_payment",
+          installmentIds: group.installmentIds,
+          details: group.details,
+        });
 
         await tx.transaction.create({
           data: {
@@ -515,7 +519,8 @@ export async function POST(
             date: createColombiaDate(getColombiaTodayString()),
             sourceModule: "finance",
             sourceId: debt.id,
-            notes: notesWithIds, // installmentIds prefix + JSON with installment details
+            notes: null,
+            internalMeta,
           },
         });
 
@@ -553,7 +558,22 @@ export async function POST(
               date: createColombiaDate(getColombiaTodayString()),
               sourceModule: "finance",
               sourceId: debt.id,
-              notes: `installmentIds:${inst.id} | Cuota ${inst.currentInstallment}/${inst.totalInstallments} de "${inst.description}"`,
+              notes: null,
+              internalMeta: serializePaymentMeta({
+                kind: "installment_payment",
+                installmentIds: [inst.id],
+                details: [
+                  {
+                    installmentId: inst.id,
+                    description: inst.description,
+                    amount: instTotal,
+                    category: txCategory,
+                    subCategory: txSubCategory,
+                    currentInstallment: inst.currentInstallment,
+                    totalInstallments: inst.totalInstallments,
+                  },
+                ],
+              }),
             },
           });
 

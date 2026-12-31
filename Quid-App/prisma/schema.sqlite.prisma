@@ -237,6 +237,7 @@ model Transaction {
   sourceId              String?   // ID of related record in another module
   isRecurring           Boolean   @default(false)
   notes                 String?
+  internalMeta          String?   // F-70b · Metadatos internos de pagos de deuda (JSON), nunca visibles en Notas
   relatedTransactionId  String?   // Links transfer pairs
   excludeFromBudget     Boolean?  @default(false) // If true, does not affect budget spent
   receiptUrl            String?   // URL of attached receipt/photo

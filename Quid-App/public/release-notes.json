@@ -1,6 +1,21 @@
 {
-  "currentVersion": "1.1.88",
+  "currentVersion": "1.1.89",
   "releases": [
+    {
+      "version": "1.1.89",
+      "date": "2026-12-31",
+      "title": "Quid 1.1.89",
+      "changes": [
+        "Una compra en cuotas con pagos ya no permite cambiar monto total ni número de cuotas: se protegen la deuda, las cuotas y el saldo de la compra",
+        "El total de Cuotas Pagadas ahora suma el valor de cada cuota mostrada y deja de verse duplicado",
+        "Las notas de un pago de deuda ya no muestran ni permiten editar el identificador interno de cuotas: se guarda aparte",
+        "El aviso del pago de deuda coincide con los campos disponibles; en tarjeta no promete cambiar la categoría",
+        "Al cambiar la cuenta de un pago, la cuota actualiza Paga desde y las siguientes de la misma compra",
+        "El botón Confirmar Pago del diálogo Tasa de Interés queda dentro del cuadro y siempre visible",
+        "Lo comprometido en Puedes gastar hoy ya no incluye pagos con fecha pasada",
+        "Inicio, Presupuestos y Análisis usan el mismo período y criterio de cuotas: al cambiar el corte se recalcula el gasto"
+      ]
+    },
     {
       "version": "1.1.88",
       "date": "2026-12-31",

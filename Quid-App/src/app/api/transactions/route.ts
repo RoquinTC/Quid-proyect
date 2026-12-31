@@ -300,6 +300,7 @@ export async function POST(req: NextRequest) {
           type,
           amount,
           excludeFromBudget,
+          date: movementDate,
         });
       }
 

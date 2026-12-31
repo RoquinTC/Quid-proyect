@@ -34,6 +34,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "sonner";
 import { evaluateExpression } from "@/lib/parse/expression";
 import type { CategoryData, SubAccount, Account } from "@/lib/types";
+import {
+  getUserNotes,
+  isDebtPaymentTransaction,
+} from "@/lib/finance/payment-metadata";
 
 const quickAmounts = [10000, 20000, 50000, 100000];
 
@@ -54,6 +58,7 @@ interface TransactionFormProps {
     subCategory?: string | null;
     date: string;
     notes?: string | null;
+    internalMeta?: string | null;
     excludeFromBudget?: boolean | null;
     receiptUrl?: string | null;
     relatedTransactionId?: string | null;
@@ -110,7 +115,9 @@ export function TransactionForm({
   const [date, setDate] = useState(
     editTransaction?.date ? toColombiaDateString(editTransaction.date) : getColombiaTodayString()
   );
-  const [notes, setNotes] = useState(editTransaction?.notes || "");
+  const [notes, setNotes] = useState(
+    getUserNotes(editTransaction?.notes, editTransaction?.internalMeta) || ""
+  );
   const [excludeFromBudget, setExcludeFromBudget] = useState(editTransaction?.excludeFromBudget || false);
   const [receiptUrl, setReceiptUrl] = useState<string | null>(editTransaction?.receiptUrl || null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -125,9 +132,9 @@ export function TransactionForm({
   // Los pagos de deuda (cuotas, tarjeta, préstamos y abonos) tienen un
   // contrapeso en la deuda. El monto y el tipo solo se cambian reversando el
   // pago desde Deudas; el resto de campos sí se puede corregir aquí.
-  const isDebtLinked =
-    Boolean(editTransaction?.notes?.includes("installmentIds:")) ||
-    editTransaction?.category === "Pago Tarjeta de Crédito";
+  const isDebtLinked = editTransaction
+    ? isDebtPaymentTransaction(editTransaction)
+    : false;
   const transferNeedsDestination =
     type === "transfer" && !(isEditing && isDebtLinked);
 
@@ -191,7 +198,7 @@ export function TransactionForm({
       setCategory(editTransaction.category || "");
       setSubCategory(editTransaction.subCategory || "");
       setDate(toColombiaDateString(editTransaction.date));
-      setNotes(editTransaction.notes || "");
+      setNotes(getUserNotes(editTransaction.notes, editTransaction.internalMeta) || "");
       setExcludeFromBudget(editTransaction.excludeFromBudget || false);
       setReceiptUrl(editTransaction.receiptUrl || null);
     } else if (defaultDescription) {
@@ -609,9 +616,12 @@ export function TransactionForm({
 
       {isEditing && isDebtLinked && (
         <p className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] leading-snug text-blue-700 dark:border-blue-900/40 dark:bg-blue-950/30 dark:text-blue-300">
-          Este movimiento es un pago de deuda. Puedes cambiar la cuenta, la fecha,
-          la categoría, la descripción o las notas. Para cambiar el monto o el
-          tipo, revierte el pago en Deudas y regístralo de nuevo.
+          Este movimiento es un pago de deuda.{" "}
+          {type === "transfer"
+            ? "Puedes cambiar la cuenta, la fecha, la descripción o las notas."
+            : "Puedes cambiar la cuenta, la fecha, la categoría, la descripción o las notas."}{" "}
+          Para cambiar el monto o el tipo, revierte el pago en Deudas y
+          regístralo de nuevo.
         </p>
       )}
 

@@ -11,6 +11,7 @@ import {
   applyBudgetDelta,
   assertSubAccountBelongsToAccount,
 } from "@/lib/finance-ledger";
+import { serializePaymentMeta } from "@/lib/finance/payment-metadata";
 
 function normalizeOptionalId(value: string | null | undefined) {
   return value && value !== "none" && value !== "__none__" ? value : null;
@@ -191,7 +192,12 @@ export async function POST(
           date: transactionDate,
           sourceModule: "finance",
           sourceId: debt.id,
-          notes: `Abono a capital: ${purchaseNames.join(", ")} | installmentIds: ${installmentIds.join(",")}`,
+          notes: null,
+          internalMeta: serializePaymentMeta({
+            kind: "abono",
+            installmentIds,
+            names: purchaseNames,
+          }),
         },
       });
 
@@ -241,6 +247,7 @@ export async function POST(
           subCategory: item.subCategory,
           type: "expense",
           amount: item.amount,
+          date: transactionDate,
         });
       }
 

@@ -68,6 +68,7 @@ export interface Transaction {
   accountId?: string | null;
   subAccountId?: string | null;
   notes?: string | null;
+  internalMeta?: string | null;
   isRecurring?: boolean;
   sourceModule?: string | null;
   sourceId?: string | null;

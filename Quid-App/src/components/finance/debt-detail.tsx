@@ -1529,11 +1529,14 @@ export function DebtDetail() {
             )}
           </div>
 
-          <AlertDialogFooter className="flex-col gap-2">
+          {/* F-70b · En móvil el botón largo se salía del cuadro y quedaba
+              fuera de alcance. El pie queda pegado abajo (siempre visible al
+              desplazar el contenido) y el texto puede partirse en dos líneas. */}
+          <AlertDialogFooter className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 flex-col gap-2 border-t border-gray-100 bg-background px-6 pb-4 pt-3 dark:border-gray-800">
             <AlertDialogAction
               onClick={handlePay}
               disabled={paying || (debt?.type === "loan" && !payAccountId)}
-              className="rounded-xl bg-gradient-to-r from-emerald-500 to-green-500 w-full"
+              className="rounded-xl bg-gradient-to-r from-emerald-500 to-green-500 w-full min-w-0 max-w-full h-auto min-h-10 py-2.5 px-3 whitespace-normal text-center text-sm leading-snug"
             >
               Confirmar Pago ({selectedDueInstallments.length} cuota{selectedDueInstallments.length !== 1 ? "s" : ""} — {formatCurrency(totalDue)})
             </AlertDialogAction>

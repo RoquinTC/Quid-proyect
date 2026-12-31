@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { toNumber } from "@/lib/decimal-serializer";
+import { getColombiaNow } from "@/lib/api";
+import { getBudgetPeriod } from "@/lib/holidays";
 
 export type FinanceLedgerClient = Prisma.TransactionClient | typeof db;
 export type TransactionType = "income" | "expense" | "transfer";
@@ -96,10 +98,32 @@ export async function applyBudgetDelta(
     type: BudgetType;
     amount: number;
     excludeFromBudget?: boolean | null;
+    /**
+     * Fecha del movimiento. El presupuesto guarda el gasto del período
+     * vigente; un movimiento con fecha de otro período no debe tocarlo.
+     */
+    date?: Date | string | null;
   }
 ) {
-  const { userId, category, subCategory = null, type, amount, excludeFromBudget } = params;
+  const { userId, category, subCategory = null, type, amount, excludeFromBudget, date } = params;
   if (!category || !amount || excludeFromBudget) return false;
+
+  if (date !== undefined && date !== null) {
+    const movementDate = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(movementDate.getTime())) return false;
+    const settings = await client.userSettings.findUnique({
+      where: { userId },
+      select: {
+        budgetCutoffDay: true,
+        budgetCutoffDay2: true,
+        budgetCycleMode: true,
+        respectHolidays: true,
+      },
+    });
+    const { start, end } = getBudgetPeriod(settings, getColombiaNow());
+    const endPlus = new Date(end.getTime() + 24 * 60 * 60 * 1000);
+    if (movementDate < start || movementDate >= endPlus) return false;
+  }
 
   const budget = await findMatchingBudget(client, {
     userId,

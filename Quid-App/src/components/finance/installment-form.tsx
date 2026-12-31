@@ -23,6 +23,7 @@ import { apiFetch, formatCurrency, getColombiaTodayString, toColombiaDateString 
 import { ensureCategory } from "@/lib/categories/ensure-category";
 import { Loader2, Wallet, Info, AlertTriangle } from "lucide-react";
 import type { Account, CategoryData, Installment } from "@/lib/types";
+import { purchaseHasRecordedPayments } from "@/lib/installment-payment";
 
 interface InstallmentFormProps {
   open: boolean;
@@ -35,7 +36,7 @@ interface InstallmentFormProps {
 export function InstallmentForm({ open, onOpenChange, debtId, editInstallment, onSuccess }: InstallmentFormProps) {
   const isEditing = !!editInstallment;
   const hasPayments = editInstallment
-    ? editInstallment.paidAmount > 0 || editInstallment.isPaid
+    ? purchaseHasRecordedPayments(editInstallment)
     : false;
 
   const [loading, setLoading] = useState(false);

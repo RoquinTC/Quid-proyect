@@ -187,7 +187,7 @@ export async function POST() {
       // 7. Transactions
       for (const txn of migratedBackup.transactions) {
         await tx.transaction.create({
-          data: { id: remapId(txn.id), userId, accountId: remapOptionalId(txn.accountId), subAccountId: remapOptionalId(txn.subAccountId), type: txn.type, amount: txn.amount, description: txn.description, category: txn.category, subCategory: txn.subCategory, date: txn.date, sourceModule: txn.sourceModule, sourceId: txn.sourceId, isRecurring: txn.isRecurring, notes: txn.notes, relatedTransactionId: remapOptionalId(txn.relatedTransactionId), excludeFromBudget: txn.excludeFromBudget, createdAt: txn.createdAt, updatedAt: txn.updatedAt },
+          data: { id: remapId(txn.id), userId, accountId: remapOptionalId(txn.accountId), subAccountId: remapOptionalId(txn.subAccountId), type: txn.type, amount: txn.amount, description: txn.description, category: txn.category, subCategory: txn.subCategory, date: txn.date, sourceModule: txn.sourceModule, sourceId: txn.sourceId, isRecurring: txn.isRecurring, notes: txn.notes, internalMeta: txn.internalMeta ?? null, relatedTransactionId: remapOptionalId(txn.relatedTransactionId), excludeFromBudget: txn.excludeFromBudget, createdAt: txn.createdAt, updatedAt: txn.updatedAt },
         });
         stats.transactions++;
       }

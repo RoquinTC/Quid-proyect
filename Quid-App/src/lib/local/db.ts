@@ -54,6 +54,7 @@ export interface LocalTransaction extends SyncMeta {
   sourceId?: string | null;
   isRecurring: boolean;
   notes?: string | null;
+  internalMeta?: string | null;
   relatedTransactionId?: string | null;
   createdAt: string;
   updatedAt: string;

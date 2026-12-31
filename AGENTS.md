@@ -767,3 +767,66 @@ F-26/F-27 (pareja y workspaces).
   gasto en transferencia, reasignar un gasto de bolsillo a otra cuenta y
   bolsillo, corregir un pago de deuda, editar una cuota pagada, agrupar
   tarjeta/crédito/abonos y expandir los meses de recurrentes.
+
+**F-70b · correcciones de la 1.1.88 (hecho 2026-12-31)**:
+- **Compra con pagos: monto y cuotas bloqueados de verdad.** Una compra en
+  cuotas son varias filas: la pagada (1/6) y la siguiente pendiente (2/6, con
+  `currentInstallment > 1`). `purchaseHasRecordedPayments()` (en
+  `lib/installment-payment.ts`) considera que la compra ya tiene pagos si
+  `paidAmount > 0`, `isPaid` o `currentInstallment > 1`. Lo usan el formulario
+  *Editar Compra* (inputs deshabilitados + aviso) y `PUT /api/installments/[id]`
+  (HTTP 400 si llega `totalAmount` o `totalInstallments`). Antes solo miraba
+  `paidAmount` de esa fila: editar la cuota 2/6 (aún sin pagos propios) rompía
+  monto, cuotas, saldo de la compra y presupuesto. Solo quedan editables
+  descripción, cuenta, bolsillo, categoría, subcategoría y fecha de compra.
+- **Total de "Cuotas Pagadas"**: el encabezado y el mes suman el **capital de
+  cada cuota pagada** (`getEffectiveInstallmentCapital`, lo mismo que muestra
+  cada fila) en vez de `paidAmount`. `paidAmount` puede incluir intereses,
+  otros cargos o un abono aplicado a la cuota (p. ej. $200.000 pagados sobre
+  una cuota de $100.000) y hacía ver el total duplicado. **Ya existía este
+  desfase de datos** cuando había abono + pago sobre la misma cuota; el total
+  ahora es coherente con la cuota mostrada.
+- **Payload interno de pagos fuera de Notas**: `Transaction.internalMeta`
+  (String? JSON, nuevo en los 3 esquemas Prisma) guarda `installmentIds` y el
+  desglose de cuotas/abono. Los pagos nuevos (`pay`, `abono`) ya no escriben
+  `notes`; `notes` queda para notas de la persona. `lib/finance/payment-metadata.ts`
+  centraliza lectura/escritura, detecta filas viejas (payload dentro de
+  `notes`), las oculta y las migra a `internalMeta` al editarlas. Se sigue
+  mostrando el desglose amigable "Cuotas pagadas" en el historial (no el JSON
+  crudo) y la lista de abonos. `reverse-pay` lee `internalMeta` y también
+  `notes` viejas; los respaldos (`backup/import`, `backup/server-restore`)
+  conservan `internalMeta`.
+- **Aviso del pago de deuda**: para pagos de tarjeta (tipo transferencia, sin
+  campo de categoría) el aviso ya no promete cambiar la categoría; dice
+  cuenta, fecha, descripción o notas. Para préstamos/abonos (gasto, con
+  categoría visible) sí incluye categoría.
+- **"Paga desde" tras cambiar la cuenta del pago**: `PUT /api/transactions/[id]`
+  actualiza `accountId`/`subAccountId` de la cuota pagada, de las siguientes
+  de la misma compra (misma descripción, total de cuotas y fecha de compra) y,
+  en abonos, del registro `Abono` y las cuotas abonadas.
+- **Botón "Confirmar Pago" del diálogo Tasa de Interés**: el pie del diálogo
+  queda pegado abajo (`sticky bottom-0`) con fondo, y el botón permite varias
+  líneas (`whitespace-normal h-auto`) para que no se salga del cuadro en
+  pantallas angostas.
+- **"Ver de dónde sale este número"**: el `comprometido` de safe-to-spend solo
+  suma pagos pendientes con fecha **de hoy en adelante** dentro del período
+  (`isCommittedPayment(payment, periodEnd, from)`). Los vencidos siguen en
+  Recurrentes pero no descuentan dos veces el período vigente.
+- **Mismo período y mismo criterio en Inicio, Presupuestos y proyección de
+  presupuesto**: al cambiar el período presupuestal, `GET /api/budgets`
+  recalcula `spent` automáticamente desde los movimientos reales
+  (`syncBudgetsForCurrentPeriod` / `recalculateBudgetsForUser` en
+  `lib/finance/budget-recalculate.ts`) y marca `lastResetDate`; antes el botón
+  "Recalcular" era manual y `spent` arrastraba el período anterior. Además,
+  `applyBudgetDelta` ignora movimientos con fecha fuera del período vigente, y
+  `/api/budgets/spending-income` cuenta las cuotas de tarjeta por
+  `nextPaymentDate` en el período (igual que Presupuestos), no por
+  `purchaseDate` (que además podía sumar dos filas de la misma compra).
+- Tests nuevos: `debt-payment-metadata.test.ts` (6),
+  `budget-period-sync.test.ts` (1); ampliados `safe-to-spend.test.ts` y
+  `transaction-edit.test.ts`. **959 pruebas en 69 archivos.** Verificado en
+  pantalla: notas ya no muestran payload; paga desde cambia de cuenta;
+  "Cuotas Pagadas" de una cuota de $100.000 muestra $100.000; "Editar Compra"
+  bloquea monto/cuotas en la cuota pagada y en la siguiente; botón de
+  Confirmar Pago dentro del cuadro; anatomy sin pagos vencidos; Inicio y
+  Presupuestos coinciden en el gasto del período.

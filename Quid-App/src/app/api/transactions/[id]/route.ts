@@ -11,8 +11,17 @@ import {
   applyBudgetDelta,
   assertSubAccountBelongsToAccount,
   getTransactionBalanceDelta,
+  type FinanceLedgerClient,
   type TransactionType,
 } from "@/lib/finance-ledger";
+import {
+  getPaymentInstallmentIds,
+  getPaymentMeta,
+  isDebtPaymentTransaction,
+  isInternalNotes,
+  parseLegacyPaymentMeta,
+  serializePaymentMeta,
+} from "@/lib/finance/payment-metadata";
 
 type BudgetRecord = Awaited<ReturnType<typeof db.budget.findFirst>>;
 
@@ -20,11 +29,77 @@ function normalizeSubAccountId(value: string | null | undefined) {
   return value && value !== "none" && value !== "__none__" ? value : null;
 }
 
-function isDebtLinkedTransaction(row: { notes?: string | null; category?: string | null }) {
-  return (
-    Boolean(row.notes?.includes("installmentIds:")) ||
-    row.category === "Pago Tarjeta de Crédito"
-  );
+/**
+ * F-70b · Al cambiar la cuenta/bolsillo de un pago de deuda, las cuotas que
+ * pagó deben mostrar "Paga desde" la cuenta nueva (y las cuotas siguientes de
+ * la misma compra también, para que el próximo pago salga de ahí).
+ */
+async function syncDebtPaymentAccount(
+  tx: FinanceLedgerClient,
+  params: {
+    userId: string;
+    transactionId: string;
+    notes: string | null | undefined;
+    internalMeta: string | null | undefined;
+    accountId: string | null;
+    subAccountId: string | null;
+  }
+) {
+  const { userId, transactionId, notes, internalMeta, accountId, subAccountId } = params;
+  if (!accountId) return;
+  const meta = getPaymentMeta(notes, internalMeta);
+  const ids = getPaymentInstallmentIds(notes, internalMeta);
+  if (ids.length === 0) return;
+
+  const paidRows = await tx.installment.findMany({
+    where: { id: { in: ids } },
+    include: { debt: { select: { userId: true } } },
+  });
+  const ownRows = paidRows.filter((row) => row.debt.userId === userId);
+  if (ownRows.length === 0) return;
+
+  if (meta?.kind === "abono") {
+    // El abono es un gasto real de la cuenta elegida: se actualiza el registro
+    // del abono y las cuotas sobre las que se aplicó.
+    await tx.abono.updateMany({
+      where: { transactionId, userId },
+      data: { accountId, subAccountId },
+    });
+    await tx.installment.updateMany({
+      where: { id: { in: ownRows.map((row) => row.id) } },
+      data: { accountId, subAccountId },
+    });
+    return;
+  }
+
+  // Pago de cuota(s): actualizar la cadena completa de cada compra pagada
+  // (la cuota pagada + las siguientes de la misma compra).
+  const debtIds = [...new Set(ownRows.map((row) => row.debtId))];
+  const chainCandidates = await tx.installment.findMany({
+    where: { debtId: { in: debtIds } },
+    select: {
+      id: true,
+      debtId: true,
+      description: true,
+      totalInstallments: true,
+      purchaseDate: true,
+    },
+  });
+  const toUpdate = new Set<string>(ownRows.map((row) => row.id));
+  for (const paid of ownRows) {
+    const purchaseTime = new Date(paid.purchaseDate).getTime();
+    for (const row of chainCandidates) {
+      if (row.debtId !== paid.debtId) continue;
+      if (row.description !== paid.description) continue;
+      if (row.totalInstallments !== paid.totalInstallments) continue;
+      if (new Date(row.purchaseDate).getTime() !== purchaseTime) continue;
+      toUpdate.add(row.id);
+    }
+  }
+  await tx.installment.updateMany({
+    where: { id: { in: [...toUpdate] } },
+    data: { accountId, subAccountId },
+  });
 }
 
 export async function PUT(
@@ -62,7 +137,7 @@ export async function PUT(
     const oldAmount = toNumber(existing.amount);
     const newType = (body.type ?? existing.type) as TransactionType;
     const newAmount = body.amount !== undefined ? body.amount : oldAmount;
-    const debtLinked = isDebtLinkedTransaction(existing);
+    const debtLinked = isDebtPaymentTransaction(existing);
 
     if (body.description !== undefined && !body.description.trim()) {
       return NextResponse.json(
@@ -99,7 +174,24 @@ export async function PUT(
       body.date !== undefined
         ? createColombiaDate(body.date.split("T")[0])
         : existing.date;
-    const newNotes = body.notes !== undefined ? body.notes : existing.notes;
+    // F-70b · El payload interno de pagos de deuda (installmentIds/JSON) se
+    // guarda en `internalMeta`. Si una fila vieja lo tiene en `notes`, se
+    // migra al editarse y se oculta: nunca se guarda como nota visible.
+    const hadLegacyInternalNotes = !existing.internalMeta && isInternalNotes(existing.notes);
+    const legacyMeta = hadLegacyInternalNotes
+      ? parseLegacyPaymentMeta(existing.notes)
+      : null;
+    const newInternalMeta =
+      existing.internalMeta ??
+      (legacyMeta ? serializePaymentMeta(legacyMeta) : null);
+    const requestedNotes =
+      body.notes !== undefined ? body.notes : hadLegacyInternalNotes ? null : existing.notes;
+    const newNotes =
+      requestedNotes && isInternalNotes(requestedNotes)
+        ? null
+        : requestedNotes?.trim()
+          ? requestedNotes
+          : null;
     const newReceiptUrl =
       body.receiptUrl !== undefined ? body.receiptUrl : existing.receiptUrl;
 
@@ -253,6 +345,7 @@ export async function PUT(
             type: row.type,
             amount: -toNumber(row.amount),
             excludeFromBudget: row.excludeFromBudget,
+            date: row.date,
           });
         }
       };
@@ -292,6 +385,7 @@ export async function PUT(
             subCategory: newSubCategory,
             date: newDate,
             notes: newNotes,
+            internalMeta: newInternalMeta,
             excludeFromBudget: newExcludeFromBudget,
             receiptUrl: newReceiptUrl,
           },
@@ -312,6 +406,7 @@ export async function PUT(
           type: "income",
           amount: newAmount,
           excludeFromBudget: newExcludeFromBudget,
+          date: newDate,
         });
         return updatedPrimary;
       }
@@ -338,6 +433,7 @@ export async function PUT(
           subCategory: newSubCategory,
           date: newDate,
           notes: newNotes,
+          internalMeta: newInternalMeta,
           excludeFromBudget: newExcludeFromBudget,
           receiptUrl: newReceiptUrl,
           relatedTransactionId: null,
@@ -361,6 +457,7 @@ export async function PUT(
           type: newType,
           amount: newAmount,
           excludeFromBudget: newExcludeFromBudget,
+          date: newDate,
         });
       }
 
@@ -396,6 +493,24 @@ export async function PUT(
             account: { select: { id: true, name: true, type: true, color: true } },
             subAccount: { select: { id: true, name: true } },
           },
+        });
+      }
+
+      // F-70b · Si cambió la cuenta/bolsillo de un pago de deuda, las cuotas
+      // que pagó (y las siguientes de la misma compra) deben apuntar a la
+      // cuenta nueva para que "Paga desde" no siga mostrando la vieja.
+      if (
+        debtLinked &&
+        (newAccountId !== existing.accountId ||
+          normalizeSubAccountId(newSubAccountId) !== existing.subAccountId)
+      ) {
+        await syncDebtPaymentAccount(tx, {
+          userId: session.user.id,
+          transactionId: existing.id,
+          notes: existing.notes,
+          internalMeta: newInternalMeta,
+          accountId: newAccountId ?? null,
+          subAccountId: normalizeSubAccountId(newSubAccountId),
         });
       }
 

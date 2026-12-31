@@ -72,16 +72,21 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    // ── Source 2: Credit card installments ──
-    // Include CC installments (both paid and unpaid) with purchaseDate in the period
-    // These represent spending committed via TC — the money is already "spent"
+    // ── Source 2: Cuotas de tarjeta con vencimiento en el período ──
+    // F-70b · Mismo criterio que Presupuestos (`recalculate`, `unbudgeted` y
+    // `movements`): la cuota cuenta en el período en que vence
+    // (`nextPaymentDate`), no en el mes de la compra. Antes Inicio usaba
+    // `purchaseDate` y Presupuestos `nextPaymentDate`: dos vistas del mismo
+    // período daban totales distintos. Además, con `purchaseDate` la fila
+    // pagada y la siguiente de una misma compra podían caer en el período y
+    // sumarse dos veces.
     const ccInstallments = await db.installment.findMany({
       where: {
-        purchaseDate: { gte: periodStart, lte: periodEnd },
+        nextPaymentDate: { gte: periodStart, lt: new Date(periodEnd.getTime() + 24 * 60 * 60 * 1000) },
         debt: { userId, type: { not: "loan" } }, // Only CC installments for this user
       },
       select: {
-        purchaseDate: true,
+        nextPaymentDate: true,
         installmentAmount: true,
         category: true,
         subCategory: true,
@@ -149,7 +154,7 @@ export async function GET(req: NextRequest) {
 
     // Aggregate CC installments (these are expenses at purchase time)
     for (const inst of ccInstallments) {
-      const dateStr = new Date(inst.purchaseDate).toISOString().split("T")[0];
+      const dateStr = new Date(inst.nextPaymentDate).toISOString().split("T")[0];
       const existing = dailyMap.get(dateStr);
       if (!existing) continue;
 

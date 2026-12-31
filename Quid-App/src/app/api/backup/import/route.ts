@@ -310,6 +310,7 @@ export async function POST(request: Request) {
             sourceId: txn.sourceId,
             isRecurring: txn.isRecurring,
             notes: txn.notes,
+            internalMeta: txn.internalMeta ?? null,
             relatedTransactionId: remapOptionalId(txn.relatedTransactionId),
             excludeFromBudget: txn.excludeFromBudget,
             createdAt: txn.createdAt,

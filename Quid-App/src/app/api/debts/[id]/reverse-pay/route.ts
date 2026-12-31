@@ -7,6 +7,10 @@ import { adjustBudgetSpent, applyCreditInstallmentBudgetImpact } from "@/lib/bud
 import { applyBalanceDelta } from "@/lib/finance-ledger";
 import { syncDebtState } from "@/lib/debts/sync-debt-state";
 import { getPurchaseRemainingCapital } from "@/lib/installment-payment";
+import {
+  getPaymentInstallmentIds,
+  getPaymentMeta,
+} from "@/lib/finance/payment-metadata";
 
 /**
  * Reverse the last payment made for a debt's installments.
@@ -46,7 +50,12 @@ export async function POST(
         sourceId: debt.id,
         type: { in: ["expense", "transfer"] },
         description: { startsWith: "Pago" },
-        notes: { not: { startsWith: "Abono a capital" } },
+        // F-70b · Los pagos nuevos tienen `notes = null` e `internalMeta`; los
+        // viejos traen el payload en notas. Se excluyen solo los abonos viejos.
+        OR: [
+          { notes: null },
+          { notes: { not: { startsWith: "Abono a capital" } } },
+        ],
       },
       orderBy: { createdAt: "desc" },
     });
@@ -69,11 +78,14 @@ export async function POST(
     const batchTotalAmount = batchTransactions.reduce((sum, tx) => sum + toNumber(tx.amount), 0);
 
     // ── 2. Identify the installments that were paid in this batch ──
-    // Strategy A: Try extracting installment IDs from transaction notes (primary format)
-    // Notes format: "installmentIds:id1,id2|Compras pagadas: ...|{...json...}"
+    // Strategy A: extraer los IDs del metadato nuevo (`internalMeta`) o, en
+    // filas viejas, del payload que quedó dentro de `notes`.
     let allInstallmentIds: string[] = [];
     for (const tx of batchTransactions) {
-      if (tx.notes) {
+      const fromMeta = getPaymentInstallmentIds(tx.notes, tx.internalMeta);
+      if (fromMeta.length > 0) {
+        allInstallmentIds.push(...fromMeta);
+      } else if (tx.notes) {
         // Try new format with pipe delimiter first
         const matchWithPipe = tx.notes.match(/installmentIds:([^|]+)/);
         if (matchWithPipe) {
@@ -97,7 +109,10 @@ export async function POST(
     if (allInstallmentIds.length === 0) {
       const purchaseNames: string[] = [];
       for (const tx of batchTransactions) {
-        if (tx.notes) {
+        const meta = getPaymentMeta(tx.notes, tx.internalMeta);
+        if (meta?.kind === "abono" && meta.names.length > 0) {
+          purchaseNames.push(...meta.names);
+        } else if (tx.notes) {
           const match = tx.notes.match(/Compras pagadas:\s*(.+?)(?:\s*\||$)/);
           if (match) {
             const names = match[1].split(",").map((n) => n.trim()).filter(Boolean);

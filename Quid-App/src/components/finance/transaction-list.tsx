@@ -968,15 +968,15 @@ export function TransactionList({ accountId }: TransactionListProps) {
                                             </div>
                                           </div>
                                         )}
-                                        {tx.notes && !isCcPayment(tx) && (
-                                          <TransactionNotes notes={tx.notes} size="md" />
+                                        {(tx.notes || tx.internalMeta) && !isCcPayment(tx) && (
+                                          <TransactionNotes notes={tx.notes} meta={tx.internalMeta} size="md" />
                                         )}
                                       </div>
 
                                       {/* CC Payment Installment Details */}
-                                      {isCcPayment(tx) && tx.notes && (
+                                      {isCcPayment(tx) && (tx.notes || tx.internalMeta) && (
                                         <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-700">
-                                          <TransactionNotes notes={tx.notes} isCcPayment size="md" />
+                                          <TransactionNotes notes={tx.notes} meta={tx.internalMeta} isCcPayment size="md" />
                                         </div>
                                       )}
 

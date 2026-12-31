@@ -41,6 +41,31 @@ export function getNextInstallmentCapital(values: InstallmentPaymentValues, rema
 }
 
 /**
+ * F-70b · ¿La compra ya tiene pagos registrados?
+ *
+ * Al pagar una cuota se marca la fila como pagada y se crea la siguiente con
+ * `currentInstallment + 1`. Por eso una compra tiene pagos si:
+ *  - esta fila ya tiene `paidAmount > 0` o `isPaid`, o
+ *  - esta fila es la cuota 2 o posterior (`currentInstallment > 1`), aunque
+ *    esta fila concreta todavía no tenga pagos.
+ *
+ * En una compra con pagos, el monto total y el número de cuotas no se pueden
+ * cambiar: moverlos dejaría la deuda, las cuotas ya pagadas y el saldo de la
+ * compra descuadrados. Solo se corrigen datos descriptivos y la cuenta.
+ */
+export function purchaseHasRecordedPayments(values: {
+  paidAmount?: NumericValue;
+  isPaid?: boolean | null;
+  currentInstallment?: number | null;
+}): boolean {
+  return (
+    amount(values.paidAmount ?? 0) > 0 ||
+    Boolean(values.isPaid) ||
+    (values.currentInstallment ?? 1) > 1
+  );
+}
+
+/**
  * F-64 · Capital pendiente de una compra con cuotas (esta cuota + las que faltan).
  *
  * `remainingBalance` es la fuente de verdad mientras exista. Si la fila lo perdió

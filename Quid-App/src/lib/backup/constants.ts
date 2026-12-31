@@ -172,6 +172,7 @@ export interface BackupTransaction {
   sourceId: string | null;
   isRecurring: boolean;
   notes: string | null;
+  internalMeta?: string | null;
   relatedTransactionId: string | null;
   excludeFromBudget: boolean | null;
   createdAt: string;

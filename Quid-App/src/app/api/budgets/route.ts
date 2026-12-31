@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { validateBody, budgetCreateSchema } from "@/lib/validations";
-import { syncSavingsBudget } from "@/lib/savings-budget-sync";
+import { syncBudgetsForCurrentPeriod } from "@/lib/finance/budget-recalculate";
 
 export async function GET() {
   try {
@@ -12,10 +12,10 @@ export async function GET() {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
 
-    // El presupuesto de Ahorros depende de los aportes del período y del saldo
-    // vivo de cuentas/CDTs vinculados: se refresca antes de listar para que no
-    // quede mostrando el saldo acumulado de la meta ni datos viejos.
-    await syncSavingsBudget(session.user.id);
+    // F-70b · Si cambió el período presupuestal, recalcula `spent` desde los
+    // movimientos reales del período vigente (mismo rango que Inicio/Análisis);
+    // si no cambió, solo refresca Ahorros desde metas/CDT.
+    await syncBudgetsForCurrentPeriod(session.user.id);
 
     const budgets = await db.budget.findMany({
       where: { userId: session.user.id },
@@ -84,6 +84,7 @@ export async function POST(req: NextRequest) {
         subCategory: subCategory || null,
         amount,
         spent: 0,
+        lastResetDate: new Date(),
         period: period || "monthly",
         icon,
         color,

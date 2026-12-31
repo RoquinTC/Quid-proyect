@@ -12,9 +12,11 @@
  *  - **Se restan los pagos pendientes** ("comprometido"). El presupuesto
  *    restante no es dinero libre si ya tienes cuentas por pagar.
  *
- *  - **Los vencidos también cuentan como comprometidos.** Una factura vencida
- *    sigue siendo dinero que hay que pagar; ignorarla inflaría el número justo
- *    cuando más cuidado hace falta.
+ *  - **Solo cuentan los pagos pendientes de hoy en adelante (hasta el fin del
+ *    período).** Los pagos con fecha pasada ya no forman parte de lo
+ *    comprometido del período vigente: siguen visibles en Recurrentes como
+ *    vencidos, pero no descuentan de nuevo el disponible de un período que ya
+ *    empezó. (Antes se incluían y el "comprometido" arrastraba deuda vieja.)
  *
  *  - **Los ingresos pendientes NO se suman.** Es tentador, pero un ingreso que
  *    aún no ha llegado no es dinero disponible. Ser conservador aquí es lo
@@ -57,7 +59,7 @@ export type SafeToSpendResult = {
   spent: number;
   /** periodBudget − spent. */
   remaining: number;
-  /** Pagos pendientes que aún hay que cubrir (incluye vencidos). */
+  /** Pagos pendientes con fecha de hoy en adelante dentro del período. */
   committed: number;
   /** remaining − committed. Puede ser negativo. */
   available: number;
@@ -103,7 +105,8 @@ function toDate(value: string | Date): Date | null {
 /** ¿Este pago compromete dinero del período? */
 export function isCommittedPayment(
   payment: PendingPaymentLike,
-  periodEnd: Date
+  periodEnd: Date,
+  from?: Date
 ): boolean {
   if (payment.status && payment.status !== "pending") return false;
   // Un ingreso pendiente no es una obligación.
@@ -112,7 +115,8 @@ export function isCommittedPayment(
   const date = toDate(payment.scheduledDate);
   if (!date) return false;
 
-  // Todo lo que vence hasta el final del período, incluidos los vencidos.
+  // Ventana del comprometido: desde hoy (si se indica) hasta el fin del período.
+  if (from && dayNumber(date) < dayNumber(from)) return false;
   return dayNumber(date) <= dayNumber(periodEnd);
 }
 
@@ -130,7 +134,7 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendResult {
 
   const committed = round2(
     pendingPayments
-      .filter((p) => isCommittedPayment(p, periodEnd))
+      .filter((p) => isCommittedPayment(p, periodEnd, today))
       .reduce((sum, p) => sum + Math.abs(toNumber(p.amount)), 0)
   );
 
